@@ -40,6 +40,7 @@ const h = await createQuarterPricingHarness({
       [single, '900003', 'Synthetic dated action 01.10.', 6],
       [missing, '900099', 'Synthetic missing source', 6],
       [wrongVe, '900003', 'Synthetic incompatible VE', 12],
+      [testId(975), '900098', 'Synthetic different catalog type', 1],
     ]) {
       await db.query(
         'INSERT INTO wellen_einzelprodukte(id,welle_id,name,target_number,artikel_nr,ve,einzelprodukt_order) VALUES($1,$2,$3,60,$4,$5,$6)',
@@ -57,6 +58,27 @@ const h = await createQuarterPricingHarness({
         [wave, id, units, actor]
       );
     }
+    const period = (
+      await db.query('SELECT year,quarter FROM quarter_price_catalog LIMIT 1')
+    ).rows[0];
+    await db.query('SELECT import_quarter_prices($1,$2,$3,$4,$5,$6)', [
+      period.year,
+      period.quarter,
+      'synthetic-carton.xlsx',
+      'd'.repeat(64),
+      JSON.stringify([
+        {
+          department: 'food',
+          item_type: 'kartonware',
+          artikel_nr: '900098',
+          name: 'Synthetic carton-only catalog article',
+          units_per_ve: 1,
+          price_per_order: 36,
+          source_cell: 'Synthetic!H10:K10',
+        },
+      ]),
+      actor,
+    ]);
     for (let i = 0; i < 2; i++)
       await db.query(
         'INSERT INTO wellen_markets(welle_id,market_id) VALUES($1,$2)',
@@ -219,6 +241,11 @@ try {
       'Für Art.-Nr. 900099 ist kein eindeutiger Quartalspreis'
     )
   );
+  assert.ok(
+    (await page.locator('body').innerText()).includes(
+      'Art.-Nr. 900098 ist im Quartalskatalog als Kartonware geführt, in dieser Welle als Einzelprodukt.'
+    )
+  );
   const price = page.getByPlaceholder('z.B. 2.50').first();
   assert.equal(await price.inputValue(), '');
   assert.deepEqual(await h.snapshot(), before, 'opening editor must not write');
@@ -293,11 +320,9 @@ try {
   );
   await page.getByText('Synthetic Ordering Market', { exact: true }).click();
   await page.getByRole('button', { name: 'Weiter', exact: true }).click();
-  const card = page
-    .locator('[class*=itemCard]')
-    .filter({
-      has: page.getByText('Synthetic dated action 01.10.', { exact: true }),
-    });
+  const card = page.locator('[class*=itemCard]').filter({
+    has: page.getByText('Synthetic dated action 01.10.', { exact: true }),
+  });
   await card.getByRole('textbox').fill('2');
   assert.ok((await card.innerText()).includes('1 VE = 6 Stück'));
   assert.ok(

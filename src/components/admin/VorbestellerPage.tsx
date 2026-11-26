@@ -299,10 +299,14 @@ export const VorbestellerPage: React.FC<VorbestellerPageProps> = ({
   };
   const priceHint = (item: DisplayItem & { ve?: string | number | null }, type: CatalogItemType) => {
     const entry = legacyCatalogEntry(item, type, quarterEntries);
+    const otherType = quarterEntries.find(e => e.artikel_nr === item.artikelNr?.trim() && e.item_type !== type)?.item_type;
+    const typeNames = { display: 'Display', kartonware: 'Kartonware', einzelprodukt: 'Einzelprodukt' };
     return <div className={styles.fieldHint}>
       <p>Preise kommen aus der freigegebenen Quartalsliste. Bestehende Buchungspreise werden beim Speichern nicht geändert.</p>
       {entry ? <button type="button" className={styles.addItemButton} onClick={() => selectCatalogItem(entry, { type, id: item.id })}>Quartalspreis für Art.-Nr. {entry.artikel_nr} zuordnen</button>
-        : !item.catalogKey && item.artikelNr ? <p>Für Art.-Nr. {item.artikelNr} ist kein eindeutiger Quartalspreis mit passender VE geladen. Bitte die Preisquelle prüfen.</p> : null}
+        : !item.catalogKey && item.artikelNr ? <p>{otherType
+          ? `Art.-Nr. ${item.artikelNr} ist im Quartalskatalog als ${typeNames[otherType]} geführt, in dieser Welle als ${typeNames[type]}. Bitte die Artikelzuordnung prüfen.`
+          : `Für Art.-Nr. ${item.artikelNr} ist kein eindeutiger Quartalspreis mit passender VE geladen. Bitte die Preisquelle prüfen.`}</p> : null}
     </div>;
   };
 
