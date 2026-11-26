@@ -27,6 +27,17 @@ export const quarterCatalogService = {
   apply: (token: string) => request<QuarterReconciliation>('/reconciliation', { token }),
 };
 
+// Only offer a legacy link when the stored article and order unit identify one
+// catalog entry. Similar names and ambiguous department matches are insufficient.
+export function legacyCatalogEntry(item: WaveCatalogMeta & { ve?: number | string | null }, type: CatalogItemType, entries: CatalogEntry[]): CatalogEntry | undefined {
+  if (item.catalogKey || !item.artikelNr?.trim()) return;
+  const matches = entries.filter(e => e.item_type === type && e.artikel_nr === item.artikelNr?.trim());
+  if (matches.length !== 1) return;
+  const entry = matches[0];
+  if (type === 'einzelprodukt' && Number(item.ve) !== entry.units_per_ve) return;
+  return entry;
+}
+
 export function hydrateWaveCatalog(wave: Welle, entries: CatalogEntry[]): Welle {
   const prices = new Map(entries.map(e => [e.catalog_key, e]));
   const quote = <T extends WaveCatalogMeta>(item: T): T => {

@@ -1,0 +1,464 @@
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { spawn } from 'node:child_process';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import ExcelJS from 'exceljs';
+import {
+  createQuarterPricingHarness,
+  actor,
+  testId,
+} from './helpers/quarter-pricing-harness.mjs';
+const { chromium } = createRequire(import.meta.url)(
+  '/Users/kiliansternath/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright'
+);
+const root = fileURLToPath(new URL('../', import.meta.url));
+const output = root + 'outputs/legacy-wave-prices-e2e';
+await mkdir(output, { recursive: true });
+const wave = testId(971),
+  single = testId(972),
+  missing = testId(973),
+  wrongVe = testId(974);
+const otherWave = testId(980),
+  otherDisplay = testId(981),
+  otherCarton = testId(982),
+  ambiguous = testId(983);
+const h = await createQuarterPricingHarness({
+  prepareData: async (db) => {
+    await db.exec(
+      'CREATE TABLE users(id uuid PRIMARY KEY,role text,email text,gebietsleiter_id uuid,first_name text,last_name text)'
+    );
+    await db.query(
+      "INSERT INTO users VALUES($1,'gl','synthetic@example.invalid',$1,'Synthetic','GL')",
+      [actor]
+    );
+    await db.query(
+      "INSERT INTO wellen(id,name,start_date,end_date,status,types,goal_type,goal_percentage) VALUES($1,'Synthetic Legacy Distribution',current_date,current_date,'active',ARRAY['einzelprodukt'],'percentage',100)",
+      [wave]
+    );
+    for (const [id, article, name, units] of [
+      [single, '900003', 'Synthetic dated action 01.10.', 6],
+      [missing, '900099', 'Synthetic missing source', 6],
+      [wrongVe, '900003', 'Synthetic incompatible VE', 12],
+    ]) {
+      await db.query(
+        'INSERT INTO wellen_einzelprodukte(id,welle_id,name,target_number,artikel_nr,ve,einzelprodukt_order) VALUES($1,$2,$3,60,$4,$5,$6)',
+        [
+          id,
+          wave,
+          name,
+          article,
+          units,
+          id === single ? 0 : id === missing ? 1 : 2,
+        ]
+      );
+      await db.query(
+        "INSERT INTO wellen_submissions(welle_id,item_type,item_id,quantity,gebietsleiter_id,market_id) VALUES($1,'einzelprodukt',$2,$3,$4,'test-market-0')",
+        [wave, id, units, actor]
+      );
+    }
+    for (let i = 0; i < 2; i++)
+      await db.query(
+        'INSERT INTO wellen_markets(welle_id,market_id) VALUES($1,$2)',
+        [wave, 'test-market-' + i]
+      );
+    await db.query(
+      "INSERT INTO wellen_kw_days(welle_id,kw,days,kw_order) VALUES($1,'48',ARRAY['MO','DI','MI','DO','FR'],0)",
+      [wave]
+    );
+    await db.query(
+      "UPDATE markets SET name='Synthetic Ordering Market' WHERE id='test-market-1'"
+    );
+    await db.query(
+      "UPDATE wellen_submissions SET delivery_photo_url='data:image/png;base64,aA=='"
+    );
+    await db.query(
+      "INSERT INTO wellen(id,name,start_date,end_date,status,types,goal_type,goal_value) VALUES($1,'Synthetic Value Wave',current_date,current_date,'active',ARRAY['display','kartonware','einzelprodukt'],'value',1000)",
+      [otherWave]
+    );
+    for (const [table, id, type, article] of [
+      ['wellen_displays', otherDisplay, 'display', '900001'],
+      ['wellen_kartonware', otherCarton, 'kartonware', '900002'],
+      ['wellen_einzelprodukte', ambiguous, 'einzelprodukt', '900003'],
+    ]) {
+      await db.query(
+        `INSERT INTO ${table}(id,welle_id,name,target_number,artikel_nr,ve,item_value) VALUES($1,$2,$3,60,$4,$5,7)`,
+        [
+          id,
+          otherWave,
+          'Synthetic dated ' + type,
+          article,
+          type === 'einzelprodukt' ? 6 : 1,
+        ]
+      );
+      await db.query(
+        "INSERT INTO wellen_submissions(welle_id,item_type,item_id,quantity,value_per_unit,gebietsleiter_id,market_id) VALUES($1,$2,$3,$4,5,$5,'test-market-0')",
+        [otherWave, type, id, type === 'einzelprodukt' ? 6 : 1, actor]
+      );
+    }
+  },
+});
+const api = (path, body, role = 'admin', method = 'GET') =>
+  fetch(h.origin + '/api' + path, {
+    method,
+    headers: { 'Content-Type': 'application/json', 'test-role': role },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+const readWave = async () => (await api('/wellen/' + wave)).json();
+const bookings = async () =>
+  (await h.db.query('SELECT * FROM wellen_submissions ORDER BY id')).rows;
+const origin = 'http://127.0.0.1:5196',
+  config = output + '/vite.config.mjs';
+await writeFile(
+  config,
+  'export default ' +
+    JSON.stringify({
+      root,
+      envDir: false,
+      define: {
+        'import.meta.env.VITE_API_URL': JSON.stringify(h.origin + '/api'),
+      },
+      server: { host: '127.0.0.1', port: 5196, strictPort: true },
+    }) +
+    ';'
+);
+const vite = spawn(
+  process.execPath,
+  [root + 'node_modules/vite/bin/vite.js', '--config', config],
+  { cwd: root, stdio: 'pipe' }
+);
+let log = '',
+  browser,
+  page;
+vite.stdout.on('data', (v) => (log += v));
+vite.stderr.on('data', (v) => (log += v));
+const checks = [],
+  errors = [],
+  blocked = [];
+try {
+  const before = await h.snapshot(),
+    oldBookings = await bookings();
+  for (const [id, key] of [
+    [single, 'food:display:900001'],
+    [single, 'food:einzelprodukt:UNKNOWN'],
+    [wrongVe, 'food:einzelprodukt:900003'],
+  ]) {
+    const body = await readWave();
+    body.einzelproduktItems = body.einzelproduktItems.map((i) =>
+      i.id === id ? { ...i, catalogKey: key, ve: 6, artikelNr: '900003' } : i
+    );
+    const response = await api('/wellen/' + wave, body, 'admin', 'PUT');
+    assert.equal(response.status, 422, await response.text());
+    assert.deepEqual(
+      await h.snapshot(),
+      before,
+      'rejected replacement must cause no writes'
+    );
+  }
+  const body = await readWave();
+  body.einzelproduktItems[0].catalogKey = 'food:einzelprodukt:900003';
+  for (const role of ['gl', 'none'])
+    assert.equal(
+      (await api('/wellen/' + wave, body, role, 'PUT')).status,
+      role === 'none' ? 401 : 403
+    );
+  checks.push(
+    'real API rejects wrong article/type, missing source, incompatible VE and non-admin writes before any mutation'
+  );
+  for (let i = 0; i < 100; i++) {
+    try {
+      if ((await fetch(origin + '/tests/quarter-pricing-preview.html')).ok)
+        break;
+    } catch {}
+    if (i === 99) throw Error(log);
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  browser = await chromium.launch({ headless: true });
+  const context = await browser.newContext({
+    viewport: { width: 1360, height: 1000 },
+    timezoneId: 'Europe/Vienna',
+  });
+  await context.route('**/*', (r) => {
+    const u = new URL(r.request().url());
+    if (u.hostname === 'fonts.googleapis.com')
+      return r.fulfill({ status: 200, contentType: 'text/css', body: '' });
+    if (
+      ['http:', 'https:'].includes(u.protocol) &&
+      !['127.0.0.1', 'localhost'].includes(u.hostname)
+    ) {
+      blocked.push(u.origin);
+      return r.abort();
+    }
+    return r.continue();
+  });
+  page = await context.newPage();
+  page.setDefaultTimeout(12000);
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('dialog', (d) => {
+    errors.push(d.message());
+    return d.dismiss();
+  });
+  const openEditor = async () => {
+    await page.goto(
+      origin + '/tests/quarter-pricing-preview.html?edit=' + wave
+    );
+    await page.getByRole('button', { name: 'Weiter', exact: true }).click();
+    await page
+      .getByText('Wert pro Stück (€)', { exact: true })
+      .first()
+      .waitFor();
+  };
+  await openEditor();
+  const link = page.getByRole('button', {
+    name: 'Quartalspreis für Art.-Nr. 900003 zuordnen',
+    exact: true,
+  });
+  assert.equal(await link.count(), 1);
+  assert.ok(
+    (await page.locator('body').innerText()).includes(
+      'Für Art.-Nr. 900099 ist kein eindeutiger Quartalspreis'
+    )
+  );
+  const price = page.getByPlaceholder('z.B. 2.50').first();
+  assert.equal(await price.inputValue(), '');
+  assert.deepEqual(await h.snapshot(), before, 'opening editor must not write');
+  await link.click();
+  assert.equal(await price.inputValue(), '3');
+  assert.equal(await price.getAttribute('readonly'), '');
+  await page.screenshot({
+    path: output + '/legacy-catalog-link.png',
+    fullPage: true,
+    animations: 'disabled',
+  });
+  await page.getByRole('button', { name: 'Weiter', exact: true }).click();
+  const [save] = await Promise.all([
+    page.waitForResponse(
+      (r) =>
+        r.url() === h.origin + '/api/wellen/' + wave &&
+        r.request().method() === 'PUT'
+    ),
+    page
+      .getByRole('button', { name: 'Welle aktualisieren', exact: true })
+      .click(),
+  ]);
+  assert.equal(save.status(), 200, await save.text());
+  const stored = (
+    await h.db.query('SELECT * FROM wellen_einzelprodukte WHERE id=$1', [
+      single,
+    ])
+  ).rows[0];
+  assert.equal(stored.catalog_key, 'food:einzelprodukt:900003');
+  assert.equal(stored.item_value, null);
+  assert.equal(stored.name, 'Synthetic dated action 01.10.');
+  assert.equal(stored.ve, 6);
+  assert.equal(Number(stored.catalog_order_price), 18);
+  assert.deepEqual(
+    await bookings(),
+    oldBookings,
+    'link must preserve every historical booking field'
+  );
+  const unchanged = (
+    await h.db.query(
+      'SELECT id,item_value,catalog_key FROM wellen_einzelprodukte WHERE id=ANY($1) ORDER BY id',
+      [[missing, wrongVe]]
+    )
+  ).rows;
+  assert.ok(
+    unchanged.every((i) => i.catalog_key === null && i.item_value === null)
+  );
+  await openEditor();
+  assert.equal(await price.inputValue(), '3');
+  checks.push(
+    'actual admin browser links a booked legacy article by exact SKU and VE, retains its original dated name/ID and shows the sourced price after reload; unresolved rows stay blank'
+  );
+  const tamper = await readWave();
+  tamper.einzelproduktItems[0].itemValue = 0.01;
+  tamper.einzelproduktItems[0].catalogOrderPrice = 0.01;
+  assert.equal(
+    (await api('/wellen/' + wave, tamper, 'admin', 'PUT')).status,
+    200
+  );
+  assert.equal(
+    (
+      await h.db.query(
+        'SELECT item_value FROM wellen_einzelprodukte WHERE id=$1',
+        [single]
+      )
+    ).rows[0].item_value,
+    null
+  );
+  assert.deepEqual(await bookings(), oldBookings);
+  await page.goto(
+    origin + '/tests/quarter-pricing-preview.html?mode=gl&wave=' + wave
+  );
+  await page.getByText('Synthetic Ordering Market', { exact: true }).click();
+  await page.getByRole('button', { name: 'Weiter', exact: true }).click();
+  const card = page
+    .locator('[class*=itemCard]')
+    .filter({
+      has: page.getByText('Synthetic dated action 01.10.', { exact: true }),
+    });
+  await card.getByRole('textbox').fill('2');
+  assert.ok((await card.innerText()).includes('1 VE = 6 Stück'));
+  assert.ok(
+    !(await page.locator('body').innerText()).includes('€'),
+    'percentage GL flow must not show revenue'
+  );
+  const [order] = await Promise.all([
+    page.waitForResponse(
+      (r) =>
+        r.url().endsWith('/progress/batch') && r.request().method() === 'POST'
+    ),
+    page.getByRole('button', { name: 'Fertig', exact: true }).click(),
+  ]);
+  assert.equal(order.status(), 200, await order.text());
+  const fresh = (await bookings()).filter(
+    (b) => !oldBookings.some((o) => o.id === b.id)
+  );
+  assert.equal(fresh.length, 1);
+  assert.equal(fresh[0].quantity, 12);
+  assert.equal(Number(fresh[0].order_quantity), 2);
+  assert.equal(Number(fresh[0].order_unit_price), 18);
+  assert.equal(fresh[0].artikel_nr, '900003');
+  assert.ok(fresh[0].price_source_id);
+  assert.deepEqual(
+    (await bookings()).filter((b) => oldBookings.some((o) => o.id === b.id)),
+    oldBookings
+  );
+  checks.push(
+    'GL browser still orders whole VEs without euro UI; server freezes authoritative current-quarter price while all historical booking fields stay unchanged'
+  );
+  const response = await api(
+    '/export/custom',
+    {
+      datasets: ['wellen_submissions'],
+      columns: {
+        wellen_submissions: [
+          'artikel_nr',
+          'item_name',
+          'order_quantity',
+          'order_unit',
+          'order_unit_price',
+          'price_quarter',
+          'price_status',
+          'total_value',
+        ],
+      },
+      filters: { welleIds: [wave] },
+      options: { singleWaveExport: true, singleWaveId: wave },
+    },
+    'admin',
+    'POST'
+  );
+  assert.equal(response.status, 200);
+  const bytes = Buffer.from(await response.arrayBuffer());
+  await writeFile(output + '/synthetic-export.xlsx', bytes);
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(bytes);
+  const details = wb.getWorksheet('Buchungsdetails');
+  assert.ok(details);
+  assert.equal(
+    details
+      .getColumn('H')
+      .values.slice(2)
+      .reduce((sum, v) => sum + Number(v || 0), 0),
+    36
+  );
+  assert.deepEqual(
+    await bookings(),
+    [...oldBookings, ...fresh].sort((a, b) => a.id.localeCompare(b.id))
+  );
+  checks.push(
+    'real XLSX export values the new two-VE booking at EUR 36; missing historical prices are not silently revalued'
+  );
+  const beforeOther = await bookings(),
+    otherBody = await (await api('/wellen/' + otherWave)).json();
+  otherBody.displays[0].catalogKey = 'food:display:900001';
+  otherBody.kartonwareItems[0].catalogKey = 'food:kartonware:900002';
+  otherBody.displays[0].itemValue = 0.01;
+  otherBody.kartonwareItems[0].itemValue = 0.01;
+  assert.equal(
+    (await api('/wellen/' + otherWave, otherBody, 'admin', 'PUT')).status,
+    200
+  );
+  for (const [table, id, key, orderPrice] of [
+    ['wellen_displays', otherDisplay, 'food:display:900001', 120],
+    ['wellen_kartonware', otherCarton, 'food:kartonware:900002', 24],
+  ]) {
+    const row = (await h.db.query(`SELECT * FROM ${table} WHERE id=$1`, [id]))
+      .rows[0];
+    assert.equal(row.catalog_key, key);
+    assert.equal(Number(row.item_value), 7);
+    assert.equal(Number(row.catalog_order_price), orderPrice);
+    assert.ok(row.name.startsWith('Synthetic dated'));
+  }
+  assert.deepEqual(await bookings(), beforeOther);
+  const period = (
+    await h.db.query(
+      "SELECT extract(year FROM now() AT TIME ZONE 'Europe/Vienna')::int AS year,extract(quarter FROM now() AT TIME ZONE 'Europe/Vienna')::int AS quarter"
+    )
+  ).rows[0];
+  await h.db.query('SELECT import_quarter_prices($1,$2,$3,$4,$5,$6)', [
+    period.year,
+    period.quarter,
+    'synthetic-ambiguous.xlsx',
+    'c'.repeat(64),
+    JSON.stringify([
+      {
+        department: 'pets',
+        item_type: 'einzelprodukt',
+        artikel_nr: '900003',
+        name: 'Synthetic conflicting department',
+        units_per_ve: 6,
+        price_per_order: 60,
+        source_cell: 'Synthetic!H9:K9',
+      },
+    ]),
+    actor,
+  ]);
+  const ambiguousBody = await (await api('/wellen/' + otherWave)).json();
+  ambiguousBody.einzelproduktItems[0].catalogKey = 'food:einzelprodukt:900003';
+  const beforeAmbiguity = await h.snapshot();
+  assert.equal(
+    (await api('/wellen/' + otherWave, ambiguousBody, 'admin', 'PUT')).status,
+    422
+  );
+  assert.deepEqual(await h.snapshot(), beforeAmbiguity);
+  checks.push(
+    'display/carton linking preserves nonzero legacy prices and all booked values; duplicate article numbers across departments remain blocked without writes'
+  );
+  assert.deepEqual(errors, []);
+  assert.deepEqual(blocked, []);
+  assert.deepEqual(h.errors, []);
+  await writeFile(
+    output + '/result.json',
+    JSON.stringify(
+      {
+        ok: true,
+        checks,
+        isolated: true,
+        syntheticOnly: true,
+        productionConnections: false,
+        errors,
+        blocked,
+      },
+      null,
+      2
+    )
+  );
+  console.log(JSON.stringify({ ok: true, checks, output }, null, 2));
+} catch (error) {
+  await page
+    ?.screenshot({
+      path: output + '/failure.png',
+      fullPage: true,
+      animations: 'disabled',
+    })
+    .catch(() => {});
+  console.error({ errors, blocked, fixtureErrors: h.errors });
+  throw error;
+} finally {
+  await browser?.close();
+  vite.kill('SIGTERM');
+  await h.close();
+}

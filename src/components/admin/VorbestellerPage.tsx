@@ -8,7 +8,7 @@ import { CustomDatePicker } from './CustomDatePicker';
 import { WelleDetailModal } from './WelleDetailModal';
 import { WelleMarketSelectorModal } from './WelleMarketSelectorModal';
 import { QuarterCatalogModal } from './QuarterCatalogModal';
-import { quarterCatalogService, type CatalogEntry, type CatalogItemType } from '../../services/quarterCatalogService';
+import { quarterCatalogService, legacyCatalogEntry, type CatalogEntry, type CatalogItemType } from '../../services/quarterCatalogService';
 import { wellenService, copyCatalogMeta, type WaveCatalogMeta, type Welle } from '../../services/wellenService';
 import { getAllProducts, type Product } from '../../data/productsData';
 import { API_BASE_URL } from '../../config/database';
@@ -277,13 +277,13 @@ export const VorbestellerPage: React.FC<VorbestellerPageProps> = ({
   const [quarterEntries, setQuarterEntries] = useState<CatalogEntry[]>([]);
   const reloadCatalog = () => quarterCatalogService.list().then(r => setQuarterEntries(r.items));
   useEffect(() => { if (canWrite) void reloadCatalog().catch(() => setQuarterEntries([])); }, [canWrite]);
-  const selectCatalogItem = (entry: CatalogEntry) => {
-    if (!catalogSelection) return;
+  const selectCatalogItem = (entry: CatalogEntry, selection = catalogSelection) => {
+    if (!selection) return;
     const meta = { catalogKey: entry.catalog_key, artikelNr: entry.artikel_nr, catalogVeSize: entry.units_per_ve,
       catalogOrderPrice: Number(entry.price_per_order), itemValue: String(Number(entry.price_per_order) / (entry.item_type === 'einzelprodukt' ? entry.units_per_ve : 1)) };
     const build = (items: DisplayItem[]): DisplayItem[] => {
-      const previous = items.find(item => item.id === catalogSelection.id);
-      const item = { ...previous, id: previous?.id || crypto.randomUUID(), name: entry.name, targetNumber: previous?.targetNumber || '', picture: previous?.picture || null,
+      const previous = items.find(item => item.id === selection.id);
+      const item = { ...previous, id: previous?.id || crypto.randomUUID(), name: previous && !previous.catalogKey && previous.artikelNr?.trim() === entry.artikel_nr ? previous.name : entry.name, targetNumber: previous?.targetNumber || '', picture: previous?.picture || null,
         ...meta, ve: String(entry.units_per_ve) };
       return previous ? items.map(old => old.id === previous.id ? item : old) : [...items, item];
     };
@@ -291,6 +291,19 @@ export const VorbestellerPage: React.FC<VorbestellerPageProps> = ({
     else if (entry.item_type === 'kartonware') setKartonwareItems(build);
     else setEinzelprodukte(build);
     setCatalogSelection(null);
+  };
+  const editorPrice = (item: DisplayItem, type: CatalogItemType) => {
+    if (!item.catalogKey) return item.itemValue || '';
+    const entry = quarterEntries.find(e => e.catalog_key === item.catalogKey && e.item_type === type);
+    return entry ? String(Number(entry.price_per_order) / (type === 'einzelprodukt' ? entry.units_per_ve : 1)) : '';
+  };
+  const priceHint = (item: DisplayItem & { ve?: string | number | null }, type: CatalogItemType) => {
+    const entry = legacyCatalogEntry(item, type, quarterEntries);
+    return <div className={styles.fieldHint}>
+      <p>Preise kommen aus der freigegebenen Quartalsliste. Bestehende Buchungspreise werden beim Speichern nicht geändert.</p>
+      {entry ? <button type="button" className={styles.addItemButton} onClick={() => selectCatalogItem(entry, { type, id: item.id })}>Quartalspreis für Art.-Nr. {entry.artikel_nr} zuordnen</button>
+        : !item.catalogKey && item.artikelNr ? <p>Für Art.-Nr. {item.artikelNr} ist kein eindeutiger Quartalspreis mit passender VE geladen. Bitte die Preisquelle prüfen.</p> : null}
+    </div>;
   };
 
   // Auto-populate all products when noLimitWelle is ON and user steps into a product step
@@ -909,6 +922,7 @@ export const VorbestellerPage: React.FC<VorbestellerPageProps> = ({
         id: d.id,
         ...copyCatalogMeta(d),
         name: d.name,
+        artikelNr: d.artikelNr,
         targetNumber: (d.targetNumber || 0).toString(),
         picture: null,
         pictureUrl: d.picture,
@@ -922,6 +936,7 @@ export const VorbestellerPage: React.FC<VorbestellerPageProps> = ({
         id: k.id,
         ...copyCatalogMeta(k),
         name: k.name,
+        artikelNr: k.artikelNr,
         targetNumber: (k.targetNumber || 0).toString(),
         picture: null,
         pictureUrl: k.picture,
@@ -2098,18 +2113,19 @@ export const VorbestellerPage: React.FC<VorbestellerPageProps> = ({
                               type="number"
                               className={styles.input}
                               placeholder="z.B. 300"
-                              value={display.itemValue || ''}
+                              value={editorPrice(display, 'display')}
                               readOnly
                               onChange={(e) => updateDisplay(display.id, 'itemValue', e.target.value)}
                               min="0"
                               step="0.01"
                             />
                             <small className={styles.fieldHint}>
-                              Gesamtwert: {display.itemValue && display.targetNumber 
-                                ? `€${(parseFloat(display.itemValue) * parseFloat(display.targetNumber)).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` 
+                              Gesamtwert: {editorPrice(display, 'display') && display.targetNumber
+                                ? `€${(parseFloat(editorPrice(display, 'display')) * parseFloat(display.targetNumber)).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
                                 : '€0.00'
                               }
                             </small>
+                            {priceHint(display, 'display')}
                           </div>
                         )}
 
@@ -2216,18 +2232,19 @@ export const VorbestellerPage: React.FC<VorbestellerPageProps> = ({
                               type="number"
                               className={styles.input}
                               placeholder="z.B. 300"
-                              value={item.itemValue || ''}
+                              value={editorPrice(item, 'kartonware')}
                               readOnly
                               onChange={(e) => updateKartonware(item.id, 'itemValue', e.target.value)}
                               min="0"
                               step="0.01"
                             />
                             <small className={styles.fieldHint}>
-                              Gesamtwert: {item.itemValue && item.targetNumber 
-                                ? `€${(parseFloat(item.itemValue) * parseFloat(item.targetNumber)).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` 
+                              Gesamtwert: {editorPrice(item, 'kartonware') && item.targetNumber
+                                ? `€${(parseFloat(editorPrice(item, 'kartonware')) * parseFloat(item.targetNumber)).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
                                 : '€0.00'
                               }
                             </small>
+                            {priceHint(item, 'kartonware')}
                           </div>
                         )}
 
@@ -2645,10 +2662,11 @@ export const VorbestellerPage: React.FC<VorbestellerPageProps> = ({
                               step="0.01"
                               className={styles.input}
                               placeholder="z.B. 2.50"
-                              value={produkt.itemValue || ''}
+                              value={editorPrice(produkt, 'einzelprodukt')}
                               readOnly
                               onChange={(e) => updateEinzelprodukt(produkt.id, 'itemValue', e.target.value)}
                             />
+                            {priceHint(produkt, 'einzelprodukt')}
                           </div>
                         )}
 
