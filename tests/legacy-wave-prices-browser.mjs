@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { spawn } from 'node:child_process';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import ExcelJS from 'exceljs';
 import {
@@ -249,7 +249,75 @@ try {
   const price = page.getByPlaceholder('z.B. 2.50').first();
   assert.equal(await price.inputValue(), '');
   assert.deepEqual(await h.snapshot(), before, 'opening editor must not write');
+  const aliasSql = await readFile(
+    new URL(
+      '../backend/scripts/legacy-single-catalog-alias.sql',
+      import.meta.url
+    ),
+    'utf8'
+  );
+  const source = (
+    await h.db.query(
+      "SELECT * FROM quarter_price_catalog WHERE artikel_nr='900098'"
+    )
+  ).rows[0];
+  const aliasArgs = [source.year, source.quarter, wave, '900098'];
+  await h.db.query('UPDATE wellen_einzelprodukte SET ve=2 WHERE id=$1', [
+    testId(975),
+  ]);
+  assert.equal(
+    (await h.db.query(aliasSql, aliasArgs)).rows.length,
+    0,
+    'incompatible legacy VE must never acquire an alias'
+  );
+  await h.db.query('UPDATE wellen_einzelprodukte SET ve=1 WHERE id=$1', [
+    testId(975),
+  ]);
+  assert.equal(
+    (
+      await h.db.query(aliasSql, [
+        source.year,
+        source.quarter,
+        testId(9999),
+        '900098',
+      ])
+    ).rows.length,
+    0
+  );
+  const alias = (await h.db.query(aliasSql, aliasArgs)).rows[0];
+  assert.equal(alias.catalog_key, 'food:einzelprodukt:900098');
+  for (const field of [
+    'year',
+    'quarter',
+    'units_per_ve',
+    'price_per_order',
+    'import_id',
+    'source_cell',
+    'source_valid_from',
+    'source_note',
+  ])
+    assert.deepEqual(
+      alias[field],
+      source[field],
+      field + ' must retain supplier evidence'
+    );
+  assert.equal(
+    (await h.db.query(aliasSql, aliasArgs)).rows.length,
+    0,
+    'alias repair must be idempotent'
+  );
+  assert.deepEqual(await bookings(), oldBookings);
+  checks.push(
+    'scoped one-unit catalog alias retains exact source price/import/cell/approval; incompatible units and wrong waves cannot create it; retries do not duplicate it'
+  );
+  await openEditor();
   await link.click();
+  await page
+    .getByRole('button', {
+      name: 'Quartalspreis für Art.-Nr. 900098 zuordnen',
+      exact: true,
+    })
+    .click();
   assert.equal(await price.inputValue(), '3');
   assert.equal(await price.getAttribute('readonly'), '');
   await page.screenshot({
@@ -324,6 +392,13 @@ try {
     has: page.getByText('Synthetic dated action 01.10.', { exact: true }),
   });
   await card.getByRole('textbox').fill('2');
+  await page
+    .locator('[class*=itemCard]')
+    .filter({
+      has: page.getByText('Synthetic different catalog type', { exact: true }),
+    })
+    .getByRole('textbox')
+    .fill('1');
   assert.ok((await card.innerText()).includes('1 VE = 6 Stück'));
   assert.ok(
     !(await page.locator('body').innerText()).includes('€'),
@@ -340,12 +415,18 @@ try {
   const fresh = (await bookings()).filter(
     (b) => !oldBookings.some((o) => o.id === b.id)
   );
-  assert.equal(fresh.length, 1);
-  assert.equal(fresh[0].quantity, 12);
-  assert.equal(Number(fresh[0].order_quantity), 2);
-  assert.equal(Number(fresh[0].order_unit_price), 18);
-  assert.equal(fresh[0].artikel_nr, '900003');
-  assert.ok(fresh[0].price_source_id);
+  assert.equal(fresh.length, 2);
+  const normal = fresh.find((b) => b.item_id === single),
+    compatible = fresh.find((b) => b.item_id === testId(975));
+  assert.equal(normal.quantity, 12);
+  assert.equal(Number(normal.order_quantity), 2);
+  assert.equal(Number(normal.order_unit_price), 18);
+  assert.equal(normal.artikel_nr, '900003');
+  assert.ok(normal.price_source_id);
+  assert.equal(compatible.quantity, 1);
+  assert.equal(Number(compatible.order_quantity), 1);
+  assert.equal(Number(compatible.order_unit_price), 36);
+  assert.equal(compatible.price_source_id, alias.id);
   assert.deepEqual(
     (await bookings()).filter((b) => oldBookings.some((o) => o.id === b.id)),
     oldBookings
@@ -387,14 +468,14 @@ try {
       .getColumn('H')
       .values.slice(2)
       .reduce((sum, v) => sum + Number(v || 0), 0),
-    36
+    72
   );
   assert.deepEqual(
     await bookings(),
     [...oldBookings, ...fresh].sort((a, b) => a.id.localeCompare(b.id))
   );
   checks.push(
-    'real XLSX export values the new two-VE booking at EUR 36; missing historical prices are not silently revalued'
+    'real XLSX export retains EUR 72 including the one-unit catalog alias; missing historical prices are not silently revalued'
   );
   const beforeOther = await bookings(),
     otherBody = await (await api('/wellen/' + otherWave)).json();
