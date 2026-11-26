@@ -318,7 +318,7 @@ try {
       exact: true,
     })
     .click();
-  assert.equal(await price.inputValue(), '3');
+  assert.equal(await price.inputValue(), '3.00');
   assert.equal(await price.getAttribute('readonly'), '');
   await page.screenshot({
     path: output + '/legacy-catalog-link.png',
@@ -362,7 +362,7 @@ try {
     unchanged.every((i) => i.catalog_key === null && i.item_value === null)
   );
   await openEditor();
-  assert.equal(await price.inputValue(), '3');
+  assert.equal(await price.inputValue(), '3.00');
   checks.push(
     'actual admin browser links a booked legacy article by exact SKU and VE, retains its original dated name/ID and shows the sourced price after reload; unresolved rows stay blank'
   );
@@ -532,6 +532,241 @@ try {
   assert.deepEqual(await h.snapshot(), beforeAmbiguity);
   checks.push(
     'display/carton linking preserves nonzero legacy prices and all booked values; duplicate article numbers across departments remain blocked without writes'
+  );
+  const precisionRows = [
+    {
+      item_type: 'display',
+      artikel_nr: '900010',
+      name: 'Synthetic precision display',
+      units_per_ve: 1,
+      price_per_order: 10.005,
+    },
+    {
+      item_type: 'kartonware',
+      artikel_nr: '900011',
+      name: 'Synthetic zero-price carton',
+      units_per_ve: 1,
+      price_per_order: 0,
+    },
+    {
+      item_type: 'einzelprodukt',
+      artikel_nr: '900012',
+      name: 'Synthetic 13-piece pack',
+      units_per_ve: 13,
+      price_per_order: 43.55,
+    },
+    {
+      item_type: 'einzelprodukt',
+      artikel_nr: '900013',
+      name: 'Synthetic fractional pack',
+      units_per_ve: 6,
+      price_per_order: 17.23,
+    },
+  ].map((row) => ({
+    ...row,
+    department: 'food',
+    source_cell: 'Synthetic!H11:K14',
+  }));
+  assert.equal(
+    (
+      await api(
+        '/wellen/catalog/import',
+        {
+          year: period.year,
+          quarter: period.quarter,
+          filename: 'synthetic-precision.xlsx',
+          sha256: 'e'.repeat(64),
+          rows: precisionRows,
+        },
+        'admin',
+        'POST'
+      )
+    ).status,
+    200
+  );
+  const item = (row) => ({
+    name: row.name,
+    catalogKey: `food:${row.item_type}:${row.artikel_nr}`,
+    targetNumber: 10,
+  });
+  const precisionCreate = await api(
+    '/wellen',
+    {
+      name: 'Synthetic precision price wave',
+      startDate: '2026-11-01',
+      endDate: '2026-12-31',
+      types: ['display', 'kartonware', 'einzelprodukt'],
+      goalType: 'percentage',
+      goalPercentage: 80,
+      displays: [item(precisionRows[0])],
+      kartonwareItems: [item(precisionRows[1])],
+      einzelproduktItems: precisionRows.slice(2).map(item),
+      paletteItems: [],
+      schutteItems: [],
+      assignedMarketIds: ['test-market-2'],
+      kwDays: [{ kw: '48', days: ['MO', 'DI', 'MI', 'DO', 'FR'] }],
+      fotoEnabled: false,
+      fotoOnly: false,
+      noLimitWelle: false,
+    },
+    'admin',
+    'POST'
+  );
+  assert.equal(precisionCreate.status, 201, await precisionCreate.text());
+  const precisionWave = (
+    await h.db.query(
+      "SELECT id FROM wellen WHERE name='Synthetic precision price wave'"
+    )
+  ).rows[0].id;
+  const rawPrices = async () =>
+    Promise.all(
+      ['wellen_displays', 'wellen_kartonware', 'wellen_einzelprodukte'].map(
+        async (table) =>
+          (
+            await h.db.query(
+              `SELECT id,item_value,catalog_key,catalog_order_price,catalog_ve_size,artikel_nr,ve FROM ${table} WHERE welle_id=$1 ORDER BY id`,
+              [precisionWave]
+            )
+          ).rows
+      )
+    );
+  const beforePrecision = await rawPrices(),
+    beforePrecisionBookings = await bookings();
+  await page.goto(
+    origin + '/tests/quarter-pricing-preview.html?edit=' + precisionWave
+  );
+  await page.getByRole('button', { name: 'Weiter', exact: true }).click();
+  const displayPrice = await page.getByPlaceholder('z.B. 300').inputValue();
+  const displayText = await page.locator('body').innerText();
+  await page.getByRole('button', { name: 'Weiter', exact: true }).click();
+  const zeroPrice = await page.getByPlaceholder('z.B. 300').inputValue();
+  await page.getByRole('button', { name: 'Weiter', exact: true }).click();
+  assert.equal(
+    await page.getByPlaceholder('z.B. 2.50').nth(0).inputValue(),
+    '3.35'
+  );
+  assert.equal(
+    await page.getByPlaceholder('z.B. 2.50').nth(1).inputValue(),
+    '2.87'
+  );
+  assert.equal(
+    await page.getByPlaceholder('z.B. 2.50').nth(0).getAttribute('readonly'),
+    ''
+  );
+  assert.equal(displayPrice, '10.01');
+  assert.equal(zeroPrice, '0.00');
+  assert.ok(
+    displayText.includes('Gesamtwert: €100,05'),
+    'totals must multiply the raw price, not the rounded input text'
+  );
+  await page.screenshot({
+    path: output + '/rounded-price-input.png',
+    fullPage: true,
+    animations: 'disabled',
+  });
+  await page.getByRole('button', { name: 'Weiter', exact: true }).click();
+  const [precisionSave] = await Promise.all([
+    page.waitForResponse(
+      (r) =>
+        r.url() === h.origin + '/api/wellen/' + precisionWave &&
+        r.request().method() === 'PUT'
+    ),
+    page
+      .getByRole('button', { name: 'Welle aktualisieren', exact: true })
+      .click(),
+  ]);
+  assert.equal(precisionSave.status(), 200);
+  const sent = precisionSave.request().postDataJSON();
+  assert.equal(
+    sent.einzelproduktItems.find((i) => i.artikelNr === '900012').itemValue,
+    43.55 / 13
+  );
+  assert.equal(
+    sent.einzelproduktItems.find((i) => i.artikelNr === '900013').itemValue,
+    17.23 / 6
+  );
+  assert.deepEqual(await rawPrices(), beforePrecision);
+  assert.deepEqual(await bookings(), beforePrecisionBookings);
+  await page.goto(
+    origin + '/tests/quarter-pricing-preview.html?mode=gl&wave=' + precisionWave
+  );
+  await page.getByText('Synthetic Market', { exact: true }).click();
+  await page.getByRole('button', { name: 'Weiter', exact: true }).click();
+  for (const name of ['Synthetic 13-piece pack', 'Synthetic fractional pack'])
+    await page
+      .locator('[class*=itemCard]')
+      .filter({ has: page.getByText(name, { exact: true }) })
+      .getByRole('textbox')
+      .fill('1');
+  const [precisionOrder] = await Promise.all([
+    page.waitForResponse(
+      (r) =>
+        r.url().endsWith('/progress/batch') && r.request().method() === 'POST'
+    ),
+    page.getByRole('button', { name: 'Fertig', exact: true }).click(),
+  ]);
+  assert.equal(precisionOrder.status(), 200);
+  const precisionBookings = (
+    await h.db.query(
+      'SELECT * FROM wellen_submissions WHERE welle_id=$1 ORDER BY artikel_nr',
+      [precisionWave]
+    )
+  ).rows;
+  assert.equal(precisionBookings.length, 2);
+  assert.deepEqual(
+    precisionBookings.map((b) => b.quantity),
+    [13, 6]
+  );
+  assert.deepEqual(
+    precisionBookings.map((b) => Number(b.order_unit_price)),
+    [43.55, 17.23]
+  );
+  const precisionExport = await api(
+    '/export/custom',
+    {
+      datasets: ['wellen_submissions'],
+      columns: {
+        wellen_submissions: [
+          'artikel_nr',
+          'item_name',
+          'order_quantity',
+          'order_unit',
+          'order_unit_price',
+          'price_quarter',
+          'price_status',
+          'total_value',
+        ],
+      },
+      filters: { welleIds: [precisionWave] },
+      options: { singleWaveExport: true, singleWaveId: precisionWave },
+    },
+    'admin',
+    'POST'
+  );
+  assert.equal(precisionExport.status, 200);
+  const precisionBytes = Buffer.from(await precisionExport.arrayBuffer());
+  await writeFile(output + '/precision-export.xlsx', precisionBytes);
+  const precisionWorkbook = new ExcelJS.Workbook();
+  await precisionWorkbook.xlsx.load(precisionBytes);
+  assert.equal(
+    precisionWorkbook
+      .getWorksheet('Buchungsdetails')
+      .getColumn('H')
+      .values.slice(2)
+      .reduce((sum, v) => sum + Number(v || 0), 0),
+    60.78
+  );
+  assert.deepEqual(
+    (await bookings()).filter((b) =>
+      beforePrecisionBookings.some((old) => old.id === b.id)
+    ),
+    beforePrecisionBookings
+  );
+  checks.push(
+    'admin price inputs show 3.35 and 2.87, half cents round correctly and zero/missing prices stay distinct; raw form payloads, stored prices and raw-price totals are unchanged'
+  );
+  checks.push(
+    'whole-VE bookings and real Excel export retain EUR 60.78 rather than multiplying rounded per-piece display values'
   );
   assert.deepEqual(errors, []);
   assert.deepEqual(blocked, []);

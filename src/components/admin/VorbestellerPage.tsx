@@ -15,6 +15,17 @@ import { API_BASE_URL } from '../../config/database';
 import { productMatchesSearch } from '../../utils/productArticle';
 import { createWelleCopy } from '../../utils/welleCopy';
 
+// Presentation only: calculations and submitted catalog prices keep full precision.
+const priceInputFormat = new Intl.NumberFormat('en-US', {
+  useGrouping: false,
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+const formatPriceInput = (value: string): string => {
+  const price = Number(value);
+  return value.trim() !== '' && Number.isFinite(price) ? priceInputFormat.format(price) : '';
+};
+
 // Helper function to upload image to Supabase Storage
 const uploadImageToStorage = async (file: File, folder: string): Promise<string | null> => {
   try {
@@ -2117,7 +2128,7 @@ export const VorbestellerPage: React.FC<VorbestellerPageProps> = ({
                               type="number"
                               className={styles.input}
                               placeholder="z.B. 300"
-                              value={editorPrice(display, 'display')}
+                              value={formatPriceInput(editorPrice(display, 'display'))}
                               readOnly
                               onChange={(e) => updateDisplay(display.id, 'itemValue', e.target.value)}
                               min="0"
@@ -2236,7 +2247,7 @@ export const VorbestellerPage: React.FC<VorbestellerPageProps> = ({
                               type="number"
                               className={styles.input}
                               placeholder="z.B. 300"
-                              value={editorPrice(item, 'kartonware')}
+                              value={formatPriceInput(editorPrice(item, 'kartonware'))}
                               readOnly
                               onChange={(e) => updateKartonware(item.id, 'itemValue', e.target.value)}
                               min="0"
@@ -2666,7 +2677,7 @@ export const VorbestellerPage: React.FC<VorbestellerPageProps> = ({
                               step="0.01"
                               className={styles.input}
                               placeholder="z.B. 2.50"
-                              value={editorPrice(produkt, 'einzelprodukt')}
+                              value={formatPriceInput(editorPrice(produkt, 'einzelprodukt'))}
                               readOnly
                               onChange={(e) => updateEinzelprodukt(produkt.id, 'itemValue', e.target.value)}
                             />
