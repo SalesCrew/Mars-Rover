@@ -54,6 +54,7 @@ export interface DayLastEntry {
 }
 
 export interface DaySummary {
+  kmRequired?: boolean;
   dayTracking: DayTracking | null;
   marketVisits: MarketVisitForDay[];
   lastEntry?: DayLastEntry | null;

@@ -330,6 +330,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ data }) => {
       return false;
     }
 
+    setDaySummary(undefined);
     setPendingClosureDay(pendingDay);
     setCurrentDayTracking(null);
     setDayTrackingStatus('active');
@@ -435,6 +436,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ data }) => {
           });
         } catch (error) {
           console.error('Error loading summary:', error);
+          setDaySummary(undefined);
         }
       }
       setDayTrackingError(null);
@@ -1227,6 +1229,12 @@ export const Dashboard: React.FC<DashboardProps> = ({ data }) => {
         mode={dayTrackingModalMode}
         onStartDay={handleStartDay}
         onEndDay={handleEndDay}
+        checkKmRequired={async () => {
+          if (!user?.id) return true;
+          const date = dayTrackingModalMode === 'close_previous' ? pendingClosureDay?.tracking_date : undefined;
+          const summary = await dayTrackingService.getDaySummary(user.id, date);
+          return summary.kmRequired !== false;
+        }}
         onSubmitKmStand={handleSubmitPendingKm}
         requiresStartKmBeforeEnd={
           dayTrackingModalMode === 'close_previous'

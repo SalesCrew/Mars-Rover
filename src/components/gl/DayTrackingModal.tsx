@@ -22,6 +22,7 @@ interface DayTrackingModalProps {
   mode: ModalMode;
   onStartDay: (skipFahrzeit: boolean, kmStandStart?: string) => void;
   onEndDay: (endTime: string, kmStandEnd?: string, kmStandStart?: string) => void;
+  checkKmRequired?: () => Promise<boolean>;
   onSubmitKmStand?: (km: string) => void;
   requiresStartKmBeforeEnd?: boolean;
   blockingDate?: string | null;
@@ -68,6 +69,7 @@ export const DayTrackingModal: React.FC<DayTrackingModalProps> = ({
   onStartDay,
   onEndDay,
   onSubmitKmStand,
+  checkKmRequired,
   requiresStartKmBeforeEnd = false,
   blockingDate,
   dayContext,
@@ -85,6 +87,8 @@ export const DayTrackingModal: React.FC<DayTrackingModalProps> = ({
   const [pendingEndTime, setPendingEndTime] = useState('');
   const [pendingStartKm, setPendingStartKm] = useState('');
   const [kmStand, setKmStand] = useState('');
+  const [checkingKm, setCheckingKm] = useState(false);
+  const [kmCheckError, setKmCheckError] = useState<string | null>(null);
   const kmInputRef = useRef<HTMLInputElement>(null);
 
   // Update current time every second
@@ -103,6 +107,7 @@ export const DayTrackingModal: React.FC<DayTrackingModalProps> = ({
   useEffect(() => {
     if (isOpen) {
       setKmStand('');
+      setKmCheckError(null);
       setStartStep('options');
       setEndStartKmStep(false);
       setEndKmStep(false);
@@ -139,13 +144,29 @@ export const DayTrackingModal: React.FC<DayTrackingModalProps> = ({
     onStartDay(pendingSkipFahrzeit, kmStand || undefined);
   };
 
-  const handleEndTimeConfirmed = (time: string) => {
-    setPendingEndTime(time);
-    setKmStand('');
-    if (requiresStartKmBeforeEnd) {
-      setEndStartKmStep(true);
-    } else {
-      setEndKmStep(true);
+  const handleEndTimeConfirmed = async (time: string) => {
+    if (checkingKm) return;
+    setCheckingKm(true);
+    setKmCheckError(null);
+    try {
+      // Refresh even for automatic/previous-day closure and long-open dialogs.
+      // The end endpoint independently checks the saved activities again.
+      const kmRequired = await checkKmRequired?.() ?? true;
+      if (!kmRequired) {
+        onEndDay(time);
+        return;
+      }
+      setPendingEndTime(time);
+      setKmStand('');
+      if (requiresStartKmBeforeEnd) {
+        setEndStartKmStep(true);
+      } else {
+        setEndKmStep(true);
+      }
+    } catch {
+      setKmCheckError('Tagesdaten konnten nicht geprüft werden. Bitte erneut versuchen.');
+    } finally {
+      setCheckingKm(false);
     }
   };
 
@@ -290,9 +311,9 @@ export const DayTrackingModal: React.FC<DayTrackingModalProps> = ({
 
         {/* Content */}
         <div className={styles.content}>
-          {errorMessage && (
+          {(kmCheckError || errorMessage) && (
             <div className={styles.errorMessage}>
-              {errorMessage}
+              {kmCheckError || errorMessage}
             </div>
           )}
 
@@ -385,6 +406,7 @@ export const DayTrackingModal: React.FC<DayTrackingModalProps> = ({
                       <div className={styles.confirmButtons}>
                         <button 
                           className={styles.confirmYesButton}
+                          disabled={checkingKm}
                           onClick={() => handleEndTimeConfirmed(currentTime)}
                         >
                           <Check size={20} weight="bold" />
@@ -459,7 +481,7 @@ export const DayTrackingModal: React.FC<DayTrackingModalProps> = ({
                       <button
                         className={styles.endButton}
                         onClick={handleEndDay}
-                        disabled={!isEndTimeValid}
+                        disabled={!isEndTimeValid || checkingKm}
                       >
                         <House size={20} weight="fill" />
                         Zuhause angekommen
@@ -543,7 +565,7 @@ export const DayTrackingModal: React.FC<DayTrackingModalProps> = ({
                   <button
                     className={styles.confirmButton}
                     onClick={handleEndDay}
-                    disabled={!isEndTimeValid}
+                    disabled={!isEndTimeValid || checkingKm}
                   >
                     <Check size={20} weight="bold" />
                     Bestätigen

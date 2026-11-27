@@ -368,6 +368,7 @@ export const WochenCheckModal: React.FC<WochenCheckModalProps> = ({ isOpen, onCl
   const [loading, setLoading] = useState(true);
   const [entries, setEntries] = useState<TimeEntry[]>([]);
   const [dayTrackingMap, setDayTrackingMap] = useState<Record<string, DayTracking>>({});
+  const [kmRequiredByDate, setKmRequiredByDate] = useState<Record<string, boolean>>({});
 
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
@@ -471,18 +472,17 @@ export const WochenCheckModal: React.FC<WochenCheckModalProps> = ({ isOpen, onCl
             const response = await fetch(`${fragebogenService.API_URL}/day-tracking/${user.id}/${date}/summary`);
             if (response.ok) {
               const data = await response.json();
-              if (data?.dayTracking) {
-                return {
-                  date,
-                  tracking: {
-                    day_start_time: data.dayTracking.day_start_time,
-                    day_end_time: data.dayTracking.day_end_time,
-                    skipped_first_fahrzeit: data.dayTracking.skipped_first_fahrzeit,
-                    km_stand_start: data.dayTracking.km_stand_start ?? null,
-                    km_stand_end: data.dayTracking.km_stand_end ?? null,
-                  },
-                };
-              }
+              return {
+                date,
+                kmRequired: data.kmRequired !== false,
+                tracking: data?.dayTracking ? {
+                  day_start_time: data.dayTracking.day_start_time,
+                  day_end_time: data.dayTracking.day_end_time,
+                  skipped_first_fahrzeit: data.dayTracking.skipped_first_fahrzeit,
+                  km_stand_start: data.dayTracking.km_stand_start ?? null,
+                  km_stand_end: data.dayTracking.km_stand_end ?? null,
+                } : null,
+              };
             }
             return null;
           } catch {
@@ -492,10 +492,13 @@ export const WochenCheckModal: React.FC<WochenCheckModalProps> = ({ isOpen, onCl
 
         const trackingResults = await Promise.all(trackingPromises);
         const newTrackingMap: Record<string, DayTracking> = {};
+        const newKmRequiredByDate: Record<string, boolean> = {};
         trackingResults.forEach(result => {
-          if (result) newTrackingMap[result.date] = result.tracking;
+          if (result?.tracking) newTrackingMap[result.date] = result.tracking;
+          if (result) newKmRequiredByDate[result.date] = result.kmRequired;
         });
         setDayTrackingMap(newTrackingMap);
+        setKmRequiredByDate(newKmRequiredByDate);
       } catch (error) {
         console.error('Error fetching wochen-check data:', error);
       } finally {
@@ -587,7 +590,12 @@ export const WochenCheckModal: React.FC<WochenCheckModalProps> = ({ isOpen, onCl
       if (group.entries.length === 0) return;
 
       const tracking = group.dayTracking;
+      const kmRequired = kmRequiredByDate[group.date] !== false;
       if (!tracking) {
+        // Legacy Homeoffice entries can predate a separate day-tracking record.
+        // Only accept their existing time bounds after server verification.
+        if (!kmRequired && group.entries.every(e => e.type === 'zusatz'
+          && /^\d{2}:\d{2}(:\d{2})?$/.test(e.von) && /^\d{2}:\d{2}(:\d{2})?$/.test(e.bis))) return;
         issues.push({
           id: `${group.date}-missing-tracking`,
           date: group.date,
@@ -603,7 +611,7 @@ export const WochenCheckModal: React.FC<WochenCheckModalProps> = ({ isOpen, onCl
 
       const startDetails: string[] = [];
       if (!tracking.day_start_time) startDetails.push('Startzeit fehlt');
-      if (tracking.km_stand_start == null) startDetails.push('Start-KM fehlt');
+      if (kmRequired && tracking.km_stand_start == null) startDetails.push('Start-KM fehlt');
       if (startDetails.length > 0) {
         issues.push({
           id: `${group.date}-start`,
@@ -620,7 +628,7 @@ export const WochenCheckModal: React.FC<WochenCheckModalProps> = ({ isOpen, onCl
 
       const endDetails: string[] = [];
       if (!tracking.day_end_time) endDetails.push('Endzeit fehlt');
-      if (tracking.km_stand_end == null) endDetails.push('End-KM fehlt');
+      if (kmRequired && tracking.km_stand_end == null) endDetails.push('End-KM fehlt');
       if (endDetails.length > 0) {
         issues.push({
           id: `${group.date}-end`,
@@ -637,7 +645,7 @@ export const WochenCheckModal: React.FC<WochenCheckModalProps> = ({ isOpen, onCl
     });
 
     return issues;
-  }, [dayGroups]);
+  }, [dayGroups, kmRequiredByDate]);
 
   const issuesByDate = useMemo(() => {
     return weekValidationIssues.reduce<Record<string, WeekValidationIssue[]>>((acc, issue) => {
@@ -773,12 +781,13 @@ export const WochenCheckModal: React.FC<WochenCheckModalProps> = ({ isOpen, onCl
         ? currentTracking?.km_stand_start == null
         : currentTracking?.km_stand_end == null;
 
-      if (editingDayTime.field === 'end' && (!currentTracking?.day_start_time || currentTracking?.km_stand_start == null)) {
+      const kmRequired = kmRequiredByDate[editingDayTime.date] !== false;
+      if (editingDayTime.field === 'end' && (!currentTracking?.day_start_time || (kmRequired && currentTracking?.km_stand_start == null))) {
         alert('Bitte zuerst Startzeit und Start-KM korrigieren');
         return;
       }
 
-      if (isKmMissing && kmNum === null) {
+      if (kmRequired && isKmMissing && kmNum === null) {
         alert('Bitte KM-Stand eingeben');
         return;
       }
@@ -994,6 +1003,7 @@ export const WochenCheckModal: React.FC<WochenCheckModalProps> = ({ isOpen, onCl
                 <div className={styles.dayEntries}>
                   {(() => {
                     const dayTracking = group.dayTracking;
+                    const kmRequired = kmRequiredByDate[group.date] !== false;
 
                     const calcGapMinutes = (endTime: string | null | undefined, startTime: string | null | undefined): number => {
                       if (!endTime || !startTime || endTime === '--:--' || startTime === '--:--') return 0;
@@ -1053,7 +1063,7 @@ export const WochenCheckModal: React.FC<WochenCheckModalProps> = ({ isOpen, onCl
                     // Anfahrt
                     const isEditingAnfahrt = editingDayTime?.date === group.date && editingDayTime?.field === 'start';
                     const isEditingStartKm = editingDayKm?.date === group.date && editingDayKm?.field === 'start';
-                    if (dayTracking && !dayTracking.skipped_first_fahrzeit && timelineItems.length > 0 && (dayTracking.day_start_time || isEditingAnfahrt || isEditingStartKm)) {
+                    if (kmRequired && dayTracking && !dayTracking.skipped_first_fahrzeit && timelineItems.length > 0 && (dayTracking.day_start_time || isEditingAnfahrt || isEditingStartKm)) {
                       const firstItem = timelineItems[0];
                       const anfahrtMinutes = dayTracking.day_start_time ? calcGapMinutes(dayTracking.day_start_time, firstItem.startTime) : 0;
                       if (anfahrtMinutes > 0 || isEditingAnfahrt || isEditingStartKm) {
@@ -1131,7 +1141,7 @@ export const WochenCheckModal: React.FC<WochenCheckModalProps> = ({ isOpen, onCl
                       const prevItem = idx > 0 ? timelineItems[idx - 1] : null;
                       const gapMinutes = prevItem ? calcGapMinutes(prevItem.endTime, item.startTime) : 0;
 
-                      if (gapMinutes > 0) {
+                      if (kmRequired && gapMinutes > 0) {
                         renderedItems.push(
                           <div key={`fahrzeit-${item.type === 'market' ? item.entry.id : item.entry.id}`} className={styles.fahrzeitCard}>
                             <div className={styles.fahrzeitIcon}><Car size={18} weight="regular" /></div>
@@ -1327,7 +1337,7 @@ export const WochenCheckModal: React.FC<WochenCheckModalProps> = ({ isOpen, onCl
                     // Heimfahrt
                     const isEditingHeimfahrt = editingDayTime?.date === group.date && editingDayTime?.field === 'end';
                     const isEditingEndKm = editingDayKm?.date === group.date && editingDayKm?.field === 'end';
-                    if (dayTracking && timelineItems.length > 0 && (dayTracking.day_end_time || isEditingHeimfahrt || isEditingEndKm)) {
+                    if (kmRequired && dayTracking && timelineItems.length > 0 && (dayTracking.day_end_time || isEditingHeimfahrt || isEditingEndKm)) {
                       const lastItem = timelineItems[timelineItems.length - 1];
                       const heimfahrtMinutes = dayTracking.day_end_time ? calcGapMinutes(lastItem.endTime, dayTracking.day_end_time) : 0;
                       if (heimfahrtMinutes > 0 || isEditingHeimfahrt || isEditingEndKm) {
