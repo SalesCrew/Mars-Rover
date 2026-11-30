@@ -294,7 +294,7 @@ export const VorbestellerPage: React.FC<VorbestellerPageProps> = ({
       catalogOrderPrice: Number(entry.price_per_order), itemValue: String(Number(entry.price_per_order) / (entry.item_type === 'einzelprodukt' ? entry.units_per_ve : 1)) };
     const build = (items: DisplayItem[]): DisplayItem[] => {
       const previous = items.find(item => item.id === selection.id);
-      const item = { ...previous, id: previous?.id || crypto.randomUUID(), name: previous && !previous.catalogKey && previous.artikelNr?.trim() === entry.artikel_nr ? previous.name : entry.name, targetNumber: previous?.targetNumber || '', picture: previous?.picture || null,
+      const item = { ...previous, id: previous?.id || crypto.randomUUID(), name: previous && (previous.catalogKey === entry.catalog_key || (!previous.catalogKey && previous.artikelNr?.trim() === entry.artikel_nr)) ? previous.name : entry.name, targetNumber: previous?.targetNumber || '', picture: previous?.picture || null,
         ...meta, ve: String(entry.units_per_ve) };
       return previous ? items.map(old => old.id === previous.id ? item : old) : [...items, item];
     };
@@ -302,6 +302,17 @@ export const VorbestellerPage: React.FC<VorbestellerPageProps> = ({
     else if (entry.item_type === 'kartonware') setKartonwareItems(build);
     else setEinzelprodukte(build);
     setCatalogSelection(null);
+  };
+  const descriptionHint = (item: DisplayItem, type: CatalogItemType) => {
+    const entry = quarterEntries.find(e => e.catalog_key === item.catalogKey && e.item_type === type);
+    return <div className={styles.fieldHint}>
+      {item.catalogKey && !item.name.trim() && <p role="alert">Bitte eine Artikelbeschreibung angeben. Die Position wird nicht automatisch entfernt.</p>}
+      {item.catalogKey ? <>
+        {entry && <p>Katalogartikel: {entry.name}</p>}
+        <p>Beschreibung und Datum frei ergänzen, z. B. „13.02./16.02. – Aktion“. Der Datumszusatz ändert das Preisquartal nicht.</p>
+        {editingWelle && <p>Textänderungen erscheinen auch bei bisherigen Buchungen dieser Position. Deren gespeicherte Preise bleiben erhalten.</p>}
+      </> : <p>Bitte zuerst einen Katalogartikel zuordnen, um Beschreibung und Datum zu ergänzen.</p>}
+    </div>;
   };
   const editorPrice = (item: DisplayItem, type: CatalogItemType) => {
     if (!item.catalogKey) return item.itemValue || '';
@@ -556,6 +567,15 @@ export const VorbestellerPage: React.FC<VorbestellerPageProps> = ({
     setEinzelprodukte(prev => prev.map(e => e.id === id ? { ...e, [field]: value } : e));
   };
 
+  const hasInvalidLinkedLabel = (items: Array<{ name: string; catalogKey?: string | null }>) =>
+    items.some(item => item.catalogKey && (!item.name.trim() || [...item.name.trim()].length > 255));
+  const isDescriptionStepInvalid = () => {
+    const type = getTypeForStep(currentStep);
+    return type === 'display' ? hasInvalidLinkedLabel(displays)
+      : type === 'kartonware' ? hasInvalidLinkedLabel(kartonwareItems)
+      : type === 'einzelprodukt' ? hasInvalidLinkedLabel(einzelprodukte) : false;
+  };
+
   const hasPositiveTargetOrValue = (item: { targetNumber: string; itemValue?: string }): boolean => {
     if (goalType === 'value') {
       return parseInt(item.targetNumber, 10) > 0 || (item.itemValue ? parseFloat(item.itemValue) > 0 : false);
@@ -699,6 +719,10 @@ export const VorbestellerPage: React.FC<VorbestellerPageProps> = ({
 
   const handleCreateWelle = async () => {
     if (savingRef.current) return;
+    if (hasInvalidLinkedLabel([...displays, ...kartonwareItems, ...einzelprodukte])) {
+      alert('Bitte bei jeder Katalogposition eine Artikelbeschreibung mit 1 bis 255 Zeichen angeben.');
+      return;
+    }
 
     if (!isFotoOnly && selectedTypes.includes('einzelprodukt') && (!hasValidEinzelprodukt() || hasInvalidEinzelprodukt())) {
       alert('Bitte bei jedem Einzelprodukt Produktname, Artikelnummer, VE und Ziel ausfüllen.');
@@ -2096,16 +2120,19 @@ export const VorbestellerPage: React.FC<VorbestellerPageProps> = ({
 
                         <div className={styles.formRow}>
                           <div className={styles.formSection}>
-                            <label className={styles.label}>Display-Name</label>
+                            <label className={styles.label}>Artikelbeschreibung / Datum</label>
                             <input
                               type="text"
                               className={styles.input}
                               placeholder="z.B. Standard Display"
                               value={display.name}
-                              readOnly
+                              aria-label={`Beschreibung / Datum Display ${index + 1}`}
+                              maxLength={255}
+                              readOnly={!display.catalogKey}
                               onChange={(e) => updateDisplay(display.id, 'name', e.target.value)}
                             />
                             <small>Art.-Nr. {display.artikelNr || 'noch nicht zugeordnet'}{display.catalogOrderPrice != null ? ` · €${Number(display.catalogOrderPrice).toFixed(2)} / Display` : ''}</small>
+                            {descriptionHint(display, 'display')}
                             <button type="button" className={styles.addItemButton} onClick={() => setCatalogSelection({ type: 'display', id: display.id })}>Katalogartikel auswählen</button>
                           </div>
                           <div className={styles.formSection}>
@@ -2215,16 +2242,19 @@ export const VorbestellerPage: React.FC<VorbestellerPageProps> = ({
 
                         <div className={styles.formRow}>
                           <div className={styles.formSection}>
-                            <label className={styles.label}>Kartonware-Name</label>
+                            <label className={styles.label}>Artikelbeschreibung / Datum</label>
                             <input
                               type="text"
                               className={styles.input}
                               placeholder="z.B. Standard Karton"
                               value={item.name}
-                              readOnly
+                              aria-label={`Beschreibung / Datum Kartonware ${index + 1}`}
+                              maxLength={255}
+                              readOnly={!item.catalogKey}
                               onChange={(e) => updateKartonware(item.id, 'name', e.target.value)}
                             />
                             <small>Art.-Nr. {item.artikelNr || 'noch nicht zugeordnet'}{item.catalogOrderPrice != null ? ` · €${Number(item.catalogOrderPrice).toFixed(2)} / VE` : ''}</small>
+                            {descriptionHint(item, 'kartonware')}
                             <button type="button" className={styles.addItemButton} onClick={() => setCatalogSelection({ type: 'kartonware', id: item.id })}>Katalogartikel auswählen</button>
                           </div>
                           <div className={styles.formSection}>
@@ -2620,16 +2650,19 @@ export const VorbestellerPage: React.FC<VorbestellerPageProps> = ({
 
                         <div className={styles.formRow}>
                           <div className={styles.formSection}>
-                            <label className={styles.label}>Produktname</label>
+                            <label className={styles.label}>Artikelbeschreibung / Datum</label>
                             <input
                               type="text"
                               className={styles.input}
                               placeholder="z.B. Whiskas Adult 400g"
                               value={produkt.name}
-                              readOnly
+                              aria-label={`Beschreibung / Datum Produkt ${index + 1}`}
+                              maxLength={255}
+                              readOnly={!produkt.catalogKey}
                               onChange={(e) => updateEinzelprodukt(produkt.id, 'name', e.target.value)}
                             />
                             <small>Art.-Nr. {produkt.artikelNr || 'noch nicht zugeordnet'}{produkt.catalogOrderPrice != null ? ` · €${Number(produkt.catalogOrderPrice).toFixed(2)} / VE` : ''}</small>
+                            {descriptionHint(produkt, 'einzelprodukt')}
                             <button type="button" className={styles.addItemButton} onClick={() => setCatalogSelection({ type: 'einzelprodukt', id: produkt.id })}>Katalogartikel auswählen</button>
                           </div>
                           <div className={styles.formSection}>
@@ -2881,7 +2914,7 @@ export const VorbestellerPage: React.FC<VorbestellerPageProps> = ({
                     (getTypeForStep(currentStep) === 'kartonware' && kartonwareItems.length === 0) ||
                     (getTypeForStep(currentStep) === 'palette' && paletteItems.length === 0) ||
                     (getTypeForStep(currentStep) === 'schuette' && schutteItems.length === 0) ||
-                    isEinzelproduktStepInvalid()
+                    isEinzelproduktStepInvalid() || isDescriptionStepInvalid()
                     ? styles.nextButtonDisabled : ''
                   }`}
                   onClick={handleNext}
@@ -2894,7 +2927,7 @@ export const VorbestellerPage: React.FC<VorbestellerPageProps> = ({
                     (getTypeForStep(currentStep) === 'kartonware' && kartonwareItems.length === 0) ||
                     (getTypeForStep(currentStep) === 'palette' && paletteItems.length === 0) ||
                     (getTypeForStep(currentStep) === 'schuette' && schutteItems.length === 0) ||
-                    isEinzelproduktStepInvalid()
+                    isEinzelproduktStepInvalid() || isDescriptionStepInvalid()
                   }
                 >
                   <span>Weiter</span>
