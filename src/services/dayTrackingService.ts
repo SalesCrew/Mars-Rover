@@ -10,6 +10,8 @@ const DAY_TRACKING_API = `${API_BASE_URL}/fragebogen/day-tracking`;
 // TYPES
 // ============================================================================
 
+export type VehicleUsage = 'undecided' | 'with_car' | 'without_car';
+
 export type DayTrackingStatus = 'active' | 'completed' | 'force_closed' | 'not_started';
 
 export interface DayTracking {
@@ -19,6 +21,9 @@ export interface DayTracking {
   day_start_time: string | null;
   day_end_time: string | null;
   skipped_first_fahrzeit: boolean;
+  vehicle_usage: VehicleUsage;
+  vehicle_usage_version: number;
+  vehicle_start_time?: string | null;
   total_fahrzeit: string | null;
   total_besuchszeit: string | null;
   total_unterbrechung: string | null;
@@ -66,6 +71,7 @@ export interface DaySummary {
 }
 
 export interface StartDayRequest {
+  vehicleUsage?: VehicleUsage;
   skipFahrzeit: boolean;
   startTime?: string;
   kmStandStart?: string;
@@ -84,6 +90,26 @@ export interface EndDayRequest {
 // ============================================================================
 
 class DayTrackingService {
+  async setVehicleUsage(glId: string, day: DayTracking, usage: VehicleUsage): Promise<DayTracking> {
+    const response = await fetch(`${DAY_TRACKING_API}/vehicle-use`, {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ gebietsleiter_id: glId, date: day.tracking_date, updated_at: day.updated_at, vehicle_usage_version: day.vehicle_usage_version, vehicle_usage: usage }),
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'Autonutzung konnte nicht gespeichert werden.');
+    return data;
+  }
+
+  async repairDay(glId: string, options: { date: string; day_start_time: string; day_end_time: string; vehicle_usage: VehicleUsage; km_stand_start?: string; km_stand_end?: string }): Promise<DayTracking> {
+    const response = await fetch(`${DAY_TRACKING_API}/repair`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ gebietsleiter_id: glId, ...options }),
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'Tagesdaten konnten nicht ergänzt werden.');
+    return data;
+  }
+
   /**
    * Start a new day tracking session
    */
@@ -100,6 +126,7 @@ class DayTrackingService {
         body: JSON.stringify({
           gebietsleiter_id: glId,
           skip_fahrzeit: options.skipFahrzeit,
+          vehicle_usage: options.vehicleUsage,
           start_time: options.startTime,
           km_stand_start: options.kmStandStart,
         }),

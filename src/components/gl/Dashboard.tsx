@@ -19,7 +19,7 @@ import { ZusatzZeiterfassungModal } from './ZusatzZeiterfassungModal';
 import { ZeiterfassungVerlaufModal } from './ZeiterfassungVerlaufModal';
 import { DayTrackingButton } from './DayTrackingButton';
 import { DayTrackingModal } from './DayTrackingModal';
-import { dayTrackingService, type DayTracking, type DayTrackingStatus, type DaySummary } from '../../services/dayTrackingService';
+import { dayTrackingService, type DayTracking, type DayTrackingStatus, type DaySummary, type VehicleUsage } from '../../services/dayTrackingService';
 import { StatisticsContent } from './StatisticsContent';
 import { VorbestellerHistoryPage } from './VorbestellerHistoryPage';
 import { FragebogenAmpelPage } from './FragebogenAmpelPage';
@@ -51,7 +51,7 @@ interface DashboardProps {
   data: GLDashboard;
 }
 
-type DayTrackingModalMode = 'start' | 'end' | 'force_close' | 'km_pending' | 'close_previous';
+type DayTrackingModalMode = 'start' | 'end' | 'force_close' | 'km_pending' | 'close_previous' | 'vehicle';
 type DaySummaryPreview = Pick<DaySummary, 'totalFahrzeit' | 'totalBesuchszeit' | 'marketsVisited' | 'lastEntry'>;
 
 const formatKmForMessage = (value: unknown): string => {
@@ -377,9 +377,9 @@ export const Dashboard: React.FC<DashboardProps> = ({ data }) => {
               lastEntry: summary.lastEntry || null
             });
             // If km_stand_start is missing, open the KM pending reminder
-            if (status.km_stand_start === null) {
+            if (status.km_stand_start === null && status.vehicle_usage !== 'without_car') {
               setDayTrackingError(null);
-              setDayTrackingModalMode('km_pending');
+              setDayTrackingModalMode(status.vehicle_usage === 'undecided' ? 'vehicle' : 'km_pending');
               setIsDayTrackingModalOpen(true);
             }
           }
@@ -450,7 +450,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ data }) => {
   };
 
   // Handle start day
-  const handleStartDay = async (skipFahrzeit: boolean, kmStandStart?: string) => {
+  const handleStartDay = async (skipFahrzeit: boolean, kmStandStart?: string, vehicleUsage: VehicleUsage = 'undecided', selectedStartTime?: string) => {
     if (!user?.id) {
       console.error('❌ handleStartDay: No user ID available');
       return;
@@ -458,8 +458,8 @@ export const Dashboard: React.FC<DashboardProps> = ({ data }) => {
     
     try {
       const now = new Date();
-      const startTime = `${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')}`;
-      const startedDay = await dayTrackingService.startDay(user.id, { skipFahrzeit, startTime, kmStandStart });
+      const startTime = selectedStartTime || `${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')}`;
+      const startedDay = await dayTrackingService.startDay(user.id, { skipFahrzeit, startTime, kmStandStart, vehicleUsage });
       setCurrentDayTracking(startedDay);
       setPendingClosureDay(null);
       setDayTrackingStatus('active');
@@ -469,6 +469,18 @@ export const Dashboard: React.FC<DashboardProps> = ({ data }) => {
     } catch (error: any) {
       console.error('❌ Error starting day:', error);
       alert('Fehler beim Starten des Tages: ' + (error?.message || 'Unknown error'));
+    }
+  };
+
+  const handleVehicleUsage = async (usage: VehicleUsage) => {
+    const day = dayTrackingModalMode === 'close_previous' ? pendingClosureDay : currentDayTracking;
+    if (!user?.id || !day) throw new Error('Bitte Tagesdaten neu laden.');
+    const updated = await dayTrackingService.setVehicleUsage(user.id, day, usage);
+    if (dayTrackingModalMode === 'close_previous') setPendingClosureDay(updated);
+    else setCurrentDayTracking(updated);
+    if (dayTrackingModalMode === 'vehicle') {
+      if (usage === 'with_car' && updated.km_stand_start == null) setDayTrackingModalMode('km_pending');
+      else setIsDayTrackingModalOpen(false);
     }
   };
 
@@ -1033,6 +1045,10 @@ export const Dashboard: React.FC<DashboardProps> = ({ data }) => {
         <div className={styles.container}>
           {activeTab === 'dashboard' && (
             <>
+              {dayTrackingStatus === 'active' && <div className={styles.vehicleStatus}>
+                <span>Heute: {currentDayTracking?.vehicle_usage === 'without_car' ? 'Ohne Auto' : currentDayTracking?.vehicle_usage === 'with_car' ? 'Mit Auto' : 'Autonutzung noch offen'}</span>
+                <button type="button" onClick={() => { setDayTrackingError(null); setDayTrackingModalMode('vehicle'); setIsDayTrackingModalOpen(true); }}>Ändern</button>
+              </div>}
               {/* Bonus Hero Card */}
               <section className={styles.section}>
                 <BonusHeroCard 
@@ -1228,6 +1244,8 @@ export const Dashboard: React.FC<DashboardProps> = ({ data }) => {
         }}
         mode={dayTrackingModalMode}
         onStartDay={handleStartDay}
+        vehicleUsage={(dayTrackingModalMode === 'close_previous' ? pendingClosureDay : currentDayTracking)?.vehicle_usage || 'undecided'}
+        onVehicleUsage={handleVehicleUsage}
         onEndDay={handleEndDay}
         checkKmRequired={async () => {
           if (!user?.id) return true;

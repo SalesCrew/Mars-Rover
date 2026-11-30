@@ -1,3 +1,4 @@
+import { carTravelStart } from '../../utils/dayVehicleDisplay';
 import { useAdminAccess } from '../../contexts/AdminAccessContext';
 import React, { useState, useEffect, useMemo } from 'react';
 import ReactDOM from 'react-dom';
@@ -278,7 +279,7 @@ export const ZeiterfassungPage: React.FC<ZeiterfassungPageProps> = ({ viewMode }
   const [loading, setLoading] = useState(true);
   const [expandedGLs, setExpandedGLs] = useState<Set<string>>(new Set());
   const [detailedEntries, setDetailedEntries] = useState<Record<string, ZeiterfassungEntry[]>>({});
-  const [dayTrackingData, setDayTrackingData] = useState<Record<string, { day_start_time: string | null; day_end_time: string | null; skipped_first_fahrzeit: boolean; km_stand_start?: number | null; km_stand_end?: number | null }>>({});
+  const [dayTrackingData, setDayTrackingData] = useState<Record<string, { day_start_time: string | null; day_end_time: string | null; skipped_first_fahrzeit: boolean; vehicle_usage?: string; vehicle_start_time?: string | null; km_stand_start?: number | null; km_stand_end?: number | null }>>({});
 
   // Compute per-GL cumulative KM driven and Privatnutzung from dayTrackingData
   const kmStatsPerGL = useMemo(() => {
@@ -444,12 +445,14 @@ export const ZeiterfassungPage: React.FC<ZeiterfassungPageProps> = ({ viewMode }
       setZusatzEntries(zusatzData);
       
       if (dayTrackingAll && dayTrackingAll.length > 0) {
-        const dtMap: Record<string, { day_start_time: string | null; day_end_time: string | null; skipped_first_fahrzeit: boolean; km_stand_start?: number | null; km_stand_end?: number | null }> = {};
+        const dtMap: Record<string, { day_start_time: string | null; day_end_time: string | null; skipped_first_fahrzeit: boolean; vehicle_usage?: string; vehicle_start_time?: string | null; km_stand_start?: number | null; km_stand_end?: number | null }> = {};
         dayTrackingAll.forEach((dt: any) => {
           const val = {
             day_start_time: dt.day_start_time || null,
             day_end_time: dt.day_end_time || null,
             skipped_first_fahrzeit: dt.skipped_first_fahrzeit || false,
+            vehicle_usage: dt.vehicle_usage,
+            vehicle_start_time: dt.vehicle_start_time,
             km_stand_start: dt.km_stand_start ?? null,
             km_stand_end: dt.km_stand_end ?? null
           };
@@ -820,7 +823,7 @@ export const ZeiterfassungPage: React.FC<ZeiterfassungPageProps> = ({ viewMode }
   const buildTimelineExportRows = (
     marketEntries: ZeiterfassungEntry[],
     glZusatz: ZusatzZeiterfassungEntry[],
-    dayTrack: { day_start_time: string | null; day_end_time: string | null; skipped_first_fahrzeit: boolean; km_stand_start?: number | null; km_stand_end?: number | null } | null,
+    dayTrack: { day_start_time: string | null; day_end_time: string | null; skipped_first_fahrzeit: boolean; vehicle_usage?: string; vehicle_start_time?: string | null; km_stand_start?: number | null; km_stand_end?: number | null } | null,
     dateStr: string,
     glName?: string
   ): string[][] => {
@@ -842,7 +845,9 @@ export const ZeiterfassungPage: React.FC<ZeiterfassungPageProps> = ({ viewMode }
       const [eH, eM] = end.split(':').map(Number);
       const [sH, sM] = start.split(':').map(Number);
       let eMins = eH * 60 + eM, sMins = sH * 60 + sM;
-      if (sMins < eMins) sMins += 24 * 60;
+      const anchor = dayTrack?.vehicle_start_time?.split(':').map(Number);
+      if (anchor) eMins = Math.max(eMins, anchor[0] * 60 + anchor[1]);
+      if (sMins < eMins && !dayTrack?.vehicle_start_time) sMins += 24 * 60;
       return Math.max(0, sMins - eMins);
     };
     const fmtGap = (m: number): string => {
@@ -859,12 +864,12 @@ export const ZeiterfassungPage: React.FC<ZeiterfassungPageProps> = ({ viewMode }
       const prev = idx > 0 ? items[idx - 1] : null;
       let fVon = '', fBis = '', fDauer = '';
 
-      if (idx === 0 && dayTrack?.day_start_time && !dayTrack.skipped_first_fahrzeit) {
-        const gap = gapMins(dayTrack.day_start_time, item.startTime);
-        if (gap > 0) { fVon = dayTrack.day_start_time; fBis = item.startTime; fDauer = fmtGap(gap); }
-      } else if (prev) {
+      if (dayTrack?.vehicle_usage !== 'without_car' && idx === 0 && dayTrack?.day_start_time && !dayTrack.skipped_first_fahrzeit) {
+        const gap = gapMins(dayTrack.vehicle_start_time || dayTrack.day_start_time, item.startTime);
+        if (gap > 0) { fVon = dayTrack.vehicle_start_time || dayTrack.day_start_time; fBis = item.startTime; fDauer = fmtGap(gap); }
+      } else if (dayTrack?.vehicle_usage !== 'without_car' && prev) {
         const gap = gapMins(prev.endTime, item.startTime);
-        if (gap > 0) { fVon = prev.endTime; fBis = item.startTime; fDauer = fmtGap(gap); }
+        if (gap > 0) { fVon = carTravelStart(prev.endTime, dayTrack?.vehicle_start_time); fBis = item.startTime; fDauer = fmtGap(gap); }
       }
 
       const kmStart = idx === 0 ? (dayTrack?.km_stand_start?.toString() || '') : '';
@@ -887,7 +892,7 @@ export const ZeiterfassungPage: React.FC<ZeiterfassungPageProps> = ({ viewMode }
     });
 
     // Add Heimfahrt row if day tracking has end time
-    if (dayTrack?.day_end_time && items.length > 0) {
+    if (dayTrack?.vehicle_usage !== 'without_car' && dayTrack?.day_end_time && items.length > 0) {
       const lastItem = items[items.length - 1];
       const gap = gapMins(lastItem.endTime, dayTrack.day_end_time);
 
@@ -904,8 +909,8 @@ export const ZeiterfassungPage: React.FC<ZeiterfassungPageProps> = ({ viewMode }
         rows.push(row);
       } else if (gap > 0) {
         const row = glName
-          ? [formattedDate, glName, 'Heimfahrt', '', '', '', '', lastItem.endTime, dayTrack.day_end_time, fmtGap(gap), '', '', '', '', dayTrack.km_stand_end?.toString() || '']
-          : [formattedDate, 'Heimfahrt', '', '', '', '', lastItem.endTime, dayTrack.day_end_time, fmtGap(gap), '', '', '', '', dayTrack.km_stand_end?.toString() || ''];
+          ? [formattedDate, glName, 'Heimfahrt', '', '', '', '', carTravelStart(lastItem.endTime, dayTrack.vehicle_start_time), dayTrack.day_end_time, fmtGap(gap), '', '', '', '', dayTrack.km_stand_end?.toString() || '']
+          : [formattedDate, 'Heimfahrt', '', '', '', '', carTravelStart(lastItem.endTime, dayTrack.vehicle_start_time), dayTrack.day_end_time, fmtGap(gap), '', '', '', '', dayTrack.km_stand_end?.toString() || ''];
         rows.push(row);
       }
     }
@@ -2445,8 +2450,10 @@ export const ZeiterfassungPage: React.FC<ZeiterfassungPageProps> = ({ viewMode }
                                 const [endH, endM] = endTime.split(':').map(Number);
                                 const [startH, startM] = startTime.split(':').map(Number);
                                 let endMins = endH * 60 + endM;
+                      const carStart = dayTracking?.vehicle_start_time?.split(':').map(Number);
+                      if (carStart) endMins = Math.max(endMins, carStart[0] * 60 + carStart[1]);
                                 let startMins = startH * 60 + startM;
-                                if (startMins < endMins) startMins += 24 * 60; // overnight
+                                if (startMins < endMins && !dayTracking?.vehicle_start_time) startMins += 24 * 60; // overnight
                                 return Math.max(0, startMins - endMins);
                               };
                               
@@ -2487,9 +2494,9 @@ export const ZeiterfassungPage: React.FC<ZeiterfassungPageProps> = ({ viewMode }
                               const renderedItems: React.ReactNode[] = [];
                               
                               // Add Anfahrt if day has started and not skipped
-                              if (dayTracking?.day_start_time && !dayTracking.skipped_first_fahrzeit && timelineItems.length > 0) {
+                              if (dayTracking?.vehicle_usage !== 'without_car' && dayTracking?.day_start_time && !dayTracking.skipped_first_fahrzeit && timelineItems.length > 0) {
                                 const firstItem = timelineItems[0];
-                                const anfahrtMinutes = calcGapMinutes(dayTracking.day_start_time, firstItem.startTime);
+                                const anfahrtMinutes = calcGapMinutes((dayTracking.vehicle_start_time || dayTracking.day_start_time), firstItem.startTime);
                                 const anfahrtEditKey = `anfahrt|${selectedGL.glId}::${day.date}`;
                                 if (anfahrtMinutes > 0) {
                                   renderedItems.push(
@@ -2520,7 +2527,7 @@ export const ZeiterfassungPage: React.FC<ZeiterfassungPageProps> = ({ viewMode }
                                 // Calculate Fahrzeit as gap from previous item's end to this item's start
                                 const prevItem = idx > 0 ? timelineItems[idx - 1] : null;
                                 const gapMinutes = prevItem ? calcGapMinutes(prevItem.endTime, item.startTime) : 0;
-                                const showFahrzeit = gapMinutes > 0;
+                                const showFahrzeit = dayTracking?.vehicle_usage !== 'without_car' && gapMinutes > 0;
                                 
                                 if (item.type === 'market') {
                                   const entry = item.entry;
@@ -2606,7 +2613,7 @@ export const ZeiterfassungPage: React.FC<ZeiterfassungPageProps> = ({ viewMode }
                                             </div>
                                           </div>
                                         </div>
-                                      ) : idx > 0 ? (
+                                      ) : idx > 0 && dayTracking?.vehicle_usage !== 'without_car' ? (
                                         <div className={styles.fahrzeitLine} style={{ opacity: 0.4 }}>
                                           <div className={styles.fahrzeitInfo}>
                                             <Car size={16} weight="fill" />
@@ -2646,7 +2653,7 @@ export const ZeiterfassungPage: React.FC<ZeiterfassungPageProps> = ({ viewMode }
                               });
                               
                               // Add Heimfahrt if day has ended
-                              if (dayTracking?.day_end_time && timelineItems.length > 0) {
+                              if (dayTracking?.vehicle_usage !== 'without_car' && dayTracking?.day_end_time && timelineItems.length > 0) {
                                 const lastItem = timelineItems[timelineItems.length - 1];
                                 const heimfahrtEditKey = `heimfahrt|${selectedGL.glId}::${day.date}`;
 
@@ -3031,8 +3038,10 @@ export const ZeiterfassungPage: React.FC<ZeiterfassungPageProps> = ({ viewMode }
                               const [endH, endM] = endTime.split(':').map(Number);
                               const [startH, startM] = startTime.split(':').map(Number);
                               let endMins = endH * 60 + endM;
+                      const carStart = dayTracking?.vehicle_start_time?.split(':').map(Number);
+                      if (carStart) endMins = Math.max(endMins, carStart[0] * 60 + carStart[1]);
                               let startMins = startH * 60 + startM;
-                              if (startMins < endMins) startMins += 24 * 60; // overnight
+                              if (startMins < endMins && !dayTracking?.vehicle_start_time) startMins += 24 * 60; // overnight
                               return Math.max(0, startMins - endMins);
                             };
                             
@@ -3072,9 +3081,9 @@ export const ZeiterfassungPage: React.FC<ZeiterfassungPageProps> = ({ viewMode }
                             const renderedItems: React.ReactNode[] = [];
                             
                             // Add Anfahrt if day has started and not skipped
-                            if (dayTracking?.day_start_time && !dayTracking.skipped_first_fahrzeit && timelineItems.length > 0) {
+                            if (dayTracking?.vehicle_usage !== 'without_car' && dayTracking?.day_start_time && !dayTracking.skipped_first_fahrzeit && timelineItems.length > 0) {
                               const firstItem = timelineItems[0];
-                              const anfahrtMinutes = calcGapMinutes(dayTracking.day_start_time, firstItem.startTime);
+                              const anfahrtMinutes = calcGapMinutes((dayTracking.vehicle_start_time || dayTracking.day_start_time), firstItem.startTime);
                               const anfahrtEditKey = `anfahrt|${gl.glId}::${dayGroup.date}`;
                               if (anfahrtMinutes > 0) {
                                 renderedItems.push(
@@ -3104,7 +3113,7 @@ export const ZeiterfassungPage: React.FC<ZeiterfassungPageProps> = ({ viewMode }
                             timelineItems.forEach((item, idx) => {
                               const prevItem = idx > 0 ? timelineItems[idx - 1] : null;
                               const gapMinutes = prevItem ? calcGapMinutes(prevItem.endTime, item.startTime) : 0;
-                              const showFahrzeit = gapMinutes > 0;
+                              const showFahrzeit = dayTracking?.vehicle_usage !== 'without_car' && gapMinutes > 0;
                               
                               if (item.type === 'market') {
                                 const entry = item.entry;
@@ -3188,7 +3197,7 @@ export const ZeiterfassungPage: React.FC<ZeiterfassungPageProps> = ({ viewMode }
                                           </div>
                                         </div>
                                       </div>
-                                    ) : idx > 0 ? (
+                                    ) : idx > 0 && dayTracking?.vehicle_usage !== 'without_car' ? (
                                       <div className={styles.fahrzeitLine} style={{ opacity: 0.4 }}>
                                         <div className={styles.fahrzeitInfo}>
                                           <Car size={16} weight="fill" />
@@ -3228,7 +3237,7 @@ export const ZeiterfassungPage: React.FC<ZeiterfassungPageProps> = ({ viewMode }
                             });
                             
                             // Add Heimfahrt if day has ended
-                            if (dayTracking?.day_end_time && timelineItems.length > 0) {
+                            if (dayTracking?.vehicle_usage !== 'without_car' && dayTracking?.day_end_time && timelineItems.length > 0) {
                               const lastItem = timelineItems[timelineItems.length - 1];
                               const heimfahrtEditKey = `heimfahrt|${gl.glId}::${dayGroup.date}`;
 

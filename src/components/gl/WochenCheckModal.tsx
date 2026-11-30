@@ -1,3 +1,4 @@
+import { carTravelStart } from '../../utils/dayVehicleDisplay';
 import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
 import {
   Clock,
@@ -27,6 +28,7 @@ import {
 } from '@phosphor-icons/react';
 import { useAuth } from '../../contexts/AuthContext';
 import fragebogenService from '../../services/fragebogenService';
+import { DayRepairModal } from './DayRepairModal';
 import { dayTrackingService } from '../../services/dayTrackingService';
 import { wochenCheckService } from '../../services/wochenCheckService';
 import styles from './WochenCheckModal.module.css';
@@ -198,6 +200,8 @@ interface ZusatzEntry {
 type TimeEntry = MarketVisitEntry | ZusatzEntry;
 
 interface DayTracking {
+  vehicle_usage?: string;
+  vehicle_start_time?: string | null;
   day_start_time: string | null;
   day_end_time: string | null;
   skipped_first_fahrzeit: boolean;
@@ -367,6 +371,8 @@ export const WochenCheckModal: React.FC<WochenCheckModalProps> = ({ isOpen, onCl
   const [activeTimePicker, setActiveTimePicker] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [entries, setEntries] = useState<TimeEntry[]>([]);
+  const [repairDate, setRepairDate] = useState<string | null>(null);
+  const [reloadDays, setReloadDays] = useState(0);
   const [dayTrackingMap, setDayTrackingMap] = useState<Record<string, DayTracking>>({});
   const [kmRequiredByDate, setKmRequiredByDate] = useState<Record<string, boolean>>({});
 
@@ -479,6 +485,8 @@ export const WochenCheckModal: React.FC<WochenCheckModalProps> = ({ isOpen, onCl
                   day_start_time: data.dayTracking.day_start_time,
                   day_end_time: data.dayTracking.day_end_time,
                   skipped_first_fahrzeit: data.dayTracking.skipped_first_fahrzeit,
+                  vehicle_usage: data.dayTracking.vehicle_usage,
+                  vehicle_start_time: data.dayTracking.vehicle_start_time,
                   km_stand_start: data.dayTracking.km_stand_start ?? null,
                   km_stand_end: data.dayTracking.km_stand_end ?? null,
                 } : null,
@@ -507,7 +515,7 @@ export const WochenCheckModal: React.FC<WochenCheckModalProps> = ({ isOpen, onCl
     };
 
     fetchData();
-  }, [isOpen, user?.id, weekRange]);
+  }, [isOpen, user?.id, weekRange, reloadDays]);
 
   // After loading, check if content is short enough that no scroll is needed
   useEffect(() => {
@@ -601,6 +609,7 @@ export const WochenCheckModal: React.FC<WochenCheckModalProps> = ({ isOpen, onCl
           date: group.date,
           dateLabel: group.dateLabel,
           field: null,
+          fixLabel: 'Tag ergänzen',
           title: 'Tagesdaten fehlen',
           details: ['Start, Ende und KM wurden fuer diesen Tag nicht gefunden. Bitte im Zeitverlauf pruefen oder Admin melden.'],
           timeValue: '',
@@ -656,7 +665,7 @@ export const WochenCheckModal: React.FC<WochenCheckModalProps> = ({ isOpen, onCl
   }, [weekValidationIssues]);
 
   const handleFixValidationIssue = (issue: WeekValidationIssue) => {
-    if (!issue.field) return;
+    if (!issue.field) { setRepairDate(issue.date); return; }
     setEditingId(null);
     setConfirmDeleteId(null);
     setEditingDayKm(null);
@@ -954,7 +963,7 @@ export const WochenCheckModal: React.FC<WochenCheckModalProps> = ({ isOpen, onCl
                         {issue.title}: {issue.details.join(', ')}
                       </span>
                     </div>
-                    {issue.field && (
+                    {issue.fixLabel && (
                       <button
                         type="button"
                         className={styles.validationFixButton}
@@ -971,6 +980,7 @@ export const WochenCheckModal: React.FC<WochenCheckModalProps> = ({ isOpen, onCl
           )}
 
           <div className={styles.entriesList}>
+            {repairDate && user?.id && <DayRepairModal key={repairDate} glId={user.id} date={repairDate} onClose={() => setRepairDate(null)} onSaved={() => { setRepairDate(null); setReloadDays(n => n + 1); }}/>}
             {loading ? (
               <div className={styles.loadingContainer}>
                 <CircleNotch size={32} weight="bold" className={styles.spinner} />
@@ -1011,8 +1021,10 @@ export const WochenCheckModal: React.FC<WochenCheckModalProps> = ({ isOpen, onCl
                       const [startH, startM] = startTime.split(':').map(Number);
                       if (isNaN(endH) || isNaN(endM) || isNaN(startH) || isNaN(startM)) return 0;
                       let endMins = endH * 60 + endM;
+                      const carStart = dayTracking?.vehicle_start_time?.split(':').map(Number);
+                      if (carStart) endMins = Math.max(endMins, carStart[0] * 60 + carStart[1]);
                       let startMins = startH * 60 + startM;
-                      if (startMins < endMins) startMins += 24 * 60;
+                      if (startMins < endMins && !dayTracking?.vehicle_start_time) startMins += 24 * 60;
                       return Math.max(0, startMins - endMins);
                     };
 
@@ -1047,7 +1059,7 @@ export const WochenCheckModal: React.FC<WochenCheckModalProps> = ({ isOpen, onCl
                             <div className={styles.validationCardTitle}>{issue.title}</div>
                             <div className={styles.validationCardDetails}>{issue.details.join(', ')}</div>
                           </div>
-                          {issue.field && (
+                          {issue.fixLabel && (
                             <button
                               type="button"
                               className={styles.validationCardAction}
@@ -1065,14 +1077,14 @@ export const WochenCheckModal: React.FC<WochenCheckModalProps> = ({ isOpen, onCl
                     const isEditingStartKm = editingDayKm?.date === group.date && editingDayKm?.field === 'start';
                     if (kmRequired && dayTracking && !dayTracking.skipped_first_fahrzeit && timelineItems.length > 0 && (dayTracking.day_start_time || isEditingAnfahrt || isEditingStartKm)) {
                       const firstItem = timelineItems[0];
-                      const anfahrtMinutes = dayTracking.day_start_time ? calcGapMinutes(dayTracking.day_start_time, firstItem.startTime) : 0;
+                      const anfahrtMinutes = dayTracking.day_start_time ? calcGapMinutes((dayTracking.vehicle_start_time || dayTracking.day_start_time), firstItem.startTime) : 0;
                       if (anfahrtMinutes > 0 || isEditingAnfahrt || isEditingStartKm) {
                         renderedItems.push(
                           <div key="anfahrt" className={styles.fahrzeitCard}>
                             <div className={styles.fahrzeitIcon}><Car size={18} weight="regular" /></div>
                             <div className={styles.fahrzeitInfo}>
                               <span className={styles.fahrzeitLabel}>Anfahrt</span>
-                              <span className={styles.fahrzeitTimes}>{formatTimeShort(dayTracking.day_start_time)} - {formatTimeShort(firstItem.startTime)}</span>
+                              <span className={styles.fahrzeitTimes}>{formatTimeShort(dayTracking.vehicle_start_time || dayTracking.day_start_time)} - {formatTimeShort(firstItem.startTime)}</span>
                             </div>
                             <span className={styles.kmBadge}>
                               {dayTracking.km_stand_start != null
@@ -1147,7 +1159,7 @@ export const WochenCheckModal: React.FC<WochenCheckModalProps> = ({ isOpen, onCl
                             <div className={styles.fahrzeitIcon}><Car size={18} weight="regular" /></div>
                             <div className={styles.fahrzeitInfo}>
                               <span className={styles.fahrzeitLabel}>Fahrzeit</span>
-                              <span className={styles.fahrzeitTimes}>{formatTimeShort(prevItem?.endTime)} - {formatTimeShort(item.startTime)}</span>
+                              <span className={styles.fahrzeitTimes}>{formatTimeShort(carTravelStart(prevItem?.endTime, dayTracking?.vehicle_start_time))} - {formatTimeShort(item.startTime)}</span>
                             </div>
                             <span className={styles.fahrzeitDuration}>({formatGapTime(gapMinutes)})</span>
                           </div>
@@ -1346,7 +1358,7 @@ export const WochenCheckModal: React.FC<WochenCheckModalProps> = ({ isOpen, onCl
                             <div className={styles.fahrzeitIcon}><Car size={18} weight="regular" /></div>
                             <div className={styles.fahrzeitInfo}>
                               <span className={styles.fahrzeitLabel}>Heimfahrt</span>
-                              <span className={styles.fahrzeitTimes}>{formatTimeShort(lastItem.endTime)} - {formatTimeShort(dayTracking.day_end_time)}</span>
+                              <span className={styles.fahrzeitTimes}>{formatTimeShort(carTravelStart(lastItem.endTime, dayTracking?.vehicle_start_time))} - {formatTimeShort(dayTracking.day_end_time)}</span>
                             </div>
                             <span className={styles.kmBadge}>
                               {dayTracking.km_stand_end != null

@@ -1,3 +1,4 @@
+import { carTravelStart } from '../../utils/dayVehicleDisplay';
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import {
   X,
@@ -206,6 +207,8 @@ interface ZusatzEntry {
 type TimeEntry = MarketVisitEntry | ZusatzEntry;
 
 interface DayTracking {
+  vehicle_usage?: string;
+  vehicle_start_time?: string | null;
   day_start_time: string | null;
   day_end_time: string | null;
   skipped_first_fahrzeit: boolean;
@@ -454,6 +457,8 @@ export const ZeiterfassungVerlaufModal: React.FC<ZeiterfassungVerlaufModalProps>
                     day_start_time: data.dayTracking.day_start_time,
                     day_end_time: data.dayTracking.day_end_time,
                     skipped_first_fahrzeit: data.dayTracking.skipped_first_fahrzeit,
+                  vehicle_usage: data.dayTracking.vehicle_usage,
+                  vehicle_start_time: data.dayTracking.vehicle_start_time,
                     km_stand_start: data.dayTracking.km_stand_start ?? null,
                     km_stand_end: data.dayTracking.km_stand_end ?? null,
                   }
@@ -1022,8 +1027,10 @@ export const ZeiterfassungVerlaufModal: React.FC<ZeiterfassungVerlaufModalProps>
                       const [startH, startM] = startTime.split(':').map(Number);
                       if (isNaN(endH) || isNaN(endM) || isNaN(startH) || isNaN(startM)) return 0;
                       let endMins = endH * 60 + endM;
+                      const carStart = dayTracking?.vehicle_start_time?.split(':').map(Number);
+                      if (carStart) endMins = Math.max(endMins, carStart[0] * 60 + carStart[1]);
                       let startMins = startH * 60 + startM;
-                      if (startMins < endMins) startMins += 24 * 60;
+                      if (startMins < endMins && !dayTracking?.vehicle_start_time) startMins += 24 * 60;
                       return Math.max(0, startMins - endMins);
                     };
                     
@@ -1063,11 +1070,11 @@ export const ZeiterfassungVerlaufModal: React.FC<ZeiterfassungVerlaufModalProps>
                     const renderedItems: React.ReactNode[] = [];
                     
                     // Add Anfahrt if day tracking exists and not skipped
-                    if (dayTracking?.day_start_time && !dayTracking.skipped_first_fahrzeit && timelineItems.length > 0) {
+                    if (dayTracking?.vehicle_usage !== 'without_car' && dayTracking?.day_start_time && !dayTracking.skipped_first_fahrzeit && timelineItems.length > 0) {
                       const firstItem = timelineItems[0];
                       const isEditingAnfahrt = editingDayTime?.date === group.date && editingDayTime?.field === 'start';
                       const isEditingStartKm = editingDayKm?.date === group.date && editingDayKm?.field === 'start';
-                      const anfahrtMinutes = calcGapMinutes(dayTracking.day_start_time, firstItem.startTime);
+                      const anfahrtMinutes = calcGapMinutes((dayTracking.vehicle_start_time || dayTracking.day_start_time), firstItem.startTime);
                       if (anfahrtMinutes > 0 || isEditingAnfahrt || isEditingStartKm) {
                         renderedItems.push(
                           <div key="anfahrt" className={styles.fahrzeitCard}>
@@ -1077,7 +1084,7 @@ export const ZeiterfassungVerlaufModal: React.FC<ZeiterfassungVerlaufModalProps>
                             <div className={styles.fahrzeitInfo}>
                               <span className={styles.fahrzeitLabel}>Anfahrt</span>
                               <span className={styles.fahrzeitTimes}>
-                                {formatTimeShort(dayTracking.day_start_time)} - {formatTimeShort(firstItem.startTime)}
+                                {formatTimeShort(dayTracking.vehicle_start_time || dayTracking.day_start_time)} - {formatTimeShort(firstItem.startTime)}
                               </span>
                             </div>
                             <span className={styles.kmBadge}>
@@ -1202,7 +1209,7 @@ export const ZeiterfassungVerlaufModal: React.FC<ZeiterfassungVerlaufModalProps>
                       const gapMinutes = prevItem ? calcGapMinutes(prevItem.endTime, item.startTime) : 0;
                       
                       // Show Fahrzeit between entries (only for gaps > 0)
-                      if (gapMinutes > 0) {
+                      if (dayTracking?.vehicle_usage !== 'without_car' && gapMinutes > 0) {
                         renderedItems.push(
                           <div key={`fahrzeit-${item.type === 'market' ? item.entry.id : item.entry.id}`} className={styles.fahrzeitCard}>
                             <div className={styles.fahrzeitIcon}>
@@ -1211,7 +1218,7 @@ export const ZeiterfassungVerlaufModal: React.FC<ZeiterfassungVerlaufModalProps>
                             <div className={styles.fahrzeitInfo}>
                               <span className={styles.fahrzeitLabel}>Fahrzeit</span>
                               <span className={styles.fahrzeitTimes}>
-                                {formatTimeShort(prevItem?.endTime)} - {formatTimeShort(item.startTime)}
+                                {formatTimeShort(carTravelStart(prevItem?.endTime, dayTracking?.vehicle_start_time))} - {formatTimeShort(item.startTime)}
                               </span>
                             </div>
                             <span className={styles.fahrzeitDuration}>({formatGapTime(gapMinutes)})</span>
@@ -1513,7 +1520,7 @@ export const ZeiterfassungVerlaufModal: React.FC<ZeiterfassungVerlaufModalProps>
                     });
                     
                     // Add Heimfahrt if day has ended
-                    if (dayTracking?.day_end_time && timelineItems.length > 0) {
+                    if (dayTracking?.vehicle_usage !== 'without_car' && dayTracking?.day_end_time && timelineItems.length > 0) {
                       const lastItem = timelineItems[timelineItems.length - 1];
                       const isEditingHeimfahrt = editingDayTime?.date === group.date && editingDayTime?.field === 'end';
                       const isEditingEndKm = editingDayKm?.date === group.date && editingDayKm?.field === 'end';
@@ -1527,7 +1534,7 @@ export const ZeiterfassungVerlaufModal: React.FC<ZeiterfassungVerlaufModalProps>
                             <div className={styles.fahrzeitInfo}>
                               <span className={styles.fahrzeitLabel}>Heimfahrt</span>
                               <span className={styles.fahrzeitTimes}>
-                                {formatTimeShort(lastItem.endTime)} - {formatTimeShort(dayTracking.day_end_time)}
+                                {formatTimeShort(carTravelStart(lastItem.endTime, dayTracking?.vehicle_start_time))} - {formatTimeShort(dayTracking.day_end_time)}
                               </span>
                             </div>
                             <span className={styles.kmBadge}>

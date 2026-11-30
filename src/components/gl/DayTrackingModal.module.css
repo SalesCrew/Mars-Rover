@@ -830,3 +830,18 @@
     font-size: var(--font-size-lg);
   }
 }
+
+.vehicleTimeLabel { display: grid; gap: 8px; margin: 16px 0; font-size: 12px; font-weight: 500; color: #64748b; }
+.vehicleQuestion { margin: 20px 0 14px; color: #334155; font-weight: 600; font-size: 14px; }
+
+.modal { max-height: calc(100dvh - 32px); overflow-y: auto; }
+.startOptionCard[aria-pressed="true"] { border-color:#3b82f6; background:#eff6ff; }
+.startOptionCard:focus-visible, .kmStandSkip:focus-visible { outline:2px solid #3b82f6; outline-offset:3px; }
+
+.vehicleTimeLabel { margin:0; gap:8px; }
+.vehicleTimeLabel .timeInput { width:100%; box-sizing:border-box; height:44px; padding:10px 12px; font-size:14px; font-weight:400; letter-spacing:normal; text-align:left; background:#fff; border:1px solid #d8e2f0; border-radius:10px; }
+.vehicleTimeLabel .timeInput:focus { border-color:#3b82f6; }
+.vehicleQuestion { margin:2px 0 0; }
+.vehicleOption { border-color:#dce5f1; background:#f7f9fc; }
+.vehicleOption:first-child { border-color:#b1caff; background:#f4f7ff; }
+.vehicleOption .startOptionIcon { background:#eaf1ff; color:#3b82f6; }

@@ -195,3 +195,6 @@
   }
 }
 
+
+.vehicleStatus { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:16px; padding:12px 16px; background:var(--surface-primary,#fff); border:1px solid #e2e8f0; border-radius:12px; color:#475569; font-size:13px; }
+.vehicleStatus button { border:0; background:transparent; color:#3b82f6; font:inherit; font-weight:600; cursor:pointer; padding:6px; }

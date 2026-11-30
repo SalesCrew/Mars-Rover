@@ -1,9 +1,10 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { X, Play, House, Car, Clock, MapPin, Timer, Check, Warning, ArrowRight, Gauge } from '@phosphor-icons/react';
+import { X, Play, House, Car, Clock, MapPin, Timer, Check, Warning, ArrowRight, Gauge, Train } from '@phosphor-icons/react';
 import styles from './DayTrackingModal.module.css';
+import type { VehicleUsage } from '../../services/dayTrackingService';
 import { VerticalTimePicker } from './VerticalTimePicker';
 
-type ModalMode = 'start' | 'end' | 'force_close' | 'km_pending' | 'close_previous';
+type ModalMode = 'start' | 'end' | 'force_close' | 'km_pending' | 'close_previous' | 'vehicle';
 
 interface DayContextInfo {
   date?: string | null;
@@ -20,7 +21,9 @@ interface DayTrackingModalProps {
   isOpen: boolean;
   onClose: () => void;
   mode: ModalMode;
-  onStartDay: (skipFahrzeit: boolean, kmStandStart?: string) => void;
+  onStartDay: (skipFahrzeit: boolean, kmStandStart?: string, vehicleUsage?: VehicleUsage, startTime?: string) => void;
+  vehicleUsage?: VehicleUsage;
+  onVehicleUsage?: (usage: VehicleUsage) => Promise<void>;
   onEndDay: (endTime: string, kmStandEnd?: string, kmStandStart?: string) => void;
   checkKmRequired?: () => Promise<boolean>;
   onSubmitKmStand?: (km: string) => void;
@@ -68,6 +71,8 @@ export const DayTrackingModal: React.FC<DayTrackingModalProps> = ({
   mode,
   onStartDay,
   onEndDay,
+  vehicleUsage = 'undecided',
+  onVehicleUsage,
   onSubmitKmStand,
   checkKmRequired,
   requiresStartKmBeforeEnd = false,
@@ -80,7 +85,10 @@ export const DayTrackingModal: React.FC<DayTrackingModalProps> = ({
   const [showTimePicker, setShowTimePicker] = useState(false);
   const [currentTime, setCurrentTime] = useState('');
   const [endStep, setEndStep] = useState<'confirm' | 'manual'>('confirm');
-  const [startStep, setStartStep] = useState<'options' | 'km'>('options');
+  const [startStep, setStartStep] = useState<'vehicle' | 'options' | 'km'>('vehicle');
+  const [startTime, setStartTime] = useState('');
+  const [endVehicleTime, setEndVehicleTime] = useState<string | null>(null);
+  const [savingVehicle, setSavingVehicle] = useState(false);
   const [endStartKmStep, setEndStartKmStep] = useState(false);
   const [endKmStep, setEndKmStep] = useState(false);
   const [pendingSkipFahrzeit, setPendingSkipFahrzeit] = useState(false);
@@ -108,7 +116,9 @@ export const DayTrackingModal: React.FC<DayTrackingModalProps> = ({
     if (isOpen) {
       setKmStand('');
       setKmCheckError(null);
-      setStartStep('options');
+      setStartStep('vehicle');
+      setEndVehicleTime(null);
+      setStartTime(new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false }));
       setEndStartKmStep(false);
       setEndKmStep(false);
       setPendingSkipFahrzeit(false);
@@ -141,10 +151,11 @@ export const DayTrackingModal: React.FC<DayTrackingModalProps> = ({
   };
 
   const handleStartConfirmKm = () => {
-    onStartDay(pendingSkipFahrzeit, kmStand || undefined);
+    onStartDay(pendingSkipFahrzeit, kmStand || undefined, 'with_car', startTime);
   };
 
-  const handleEndTimeConfirmed = async (time: string) => {
+  const handleEndTimeConfirmed = async (time: string, decided = false) => {
+    if (!decided && vehicleUsage === 'undecided' && onVehicleUsage) { setEndVehicleTime(time); return; }
     if (checkingKm) return;
     setCheckingKm(true);
     setKmCheckError(null);
@@ -202,6 +213,39 @@ export const DayTrackingModal: React.FC<DayTrackingModalProps> = ({
   const dayStartKmLabel = formatKmLabel(dayContext?.startKm);
   const lastEntryLabel = dayContext?.lastEntry?.label;
   const lastEntryTimeLabel = formatTimeLabel(dayContext?.lastEntry?.time);
+
+  const chooseVehicle = async (usage: VehicleUsage) => {
+    if (savingVehicle) return;
+    if (mode === 'start') {
+      if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(startTime)) { setKmCheckError('Bitte eine gültige Startzeit eingeben.'); return; }
+      if (usage === 'with_car') setStartStep('options');
+      else onStartDay(true, undefined, usage, startTime);
+      return;
+    }
+    setSavingVehicle(true); setKmCheckError(null);
+    try {
+      await onVehicleUsage?.(usage);
+      if (endVehicleTime) {
+        const time = endVehicleTime;
+        setEndVehicleTime(null);
+        await handleEndTimeConfirmed(time, true);
+      }
+    } catch (error) { setKmCheckError(error instanceof Error ? error.message : 'Speichern fehlgeschlagen.'); }
+    finally { setSavingVehicle(false); }
+  };
+
+  const renderVehicleChoice = () => <>
+    {mode === 'start' && <>
+      <div className={styles.currentTimeDisplay}><Clock size={32}/><span className={styles.currentTimeValue}>{startTime}</span><span className={styles.currentTimeLabel}>Arbeitsbeginn</span></div>
+      <label className={styles.vehicleTimeLabel}>Startzeit<input aria-label="Startzeit" className={styles.timeInput} value={startTime} onChange={e => setStartTime(formatTimeInput(e.target.value))} inputMode="numeric" placeholder="HH:MM" /></label>
+    </>}
+    <p className={styles.vehicleQuestion}>Nutzt du heute dein Auto?</p>
+    <div className={styles.startOptions}>
+      <button className={`${styles.startOptionCard} ${styles.vehicleOption}`} disabled={savingVehicle} onClick={() => chooseVehicle('with_car')}><div className={styles.startOptionIcon}><Car size={28}/></div><div className={styles.startOptionText}><span className={styles.startOptionTitle}>Mit Auto</span><span className={styles.startOptionDesc}>Ich nutze heute mein Auto beruflich.</span></div><ArrowRight size={22}/></button>
+      <button className={`${styles.startOptionCard} ${styles.vehicleOption}`} disabled={savingVehicle} onClick={() => chooseVehicle('without_car')}><div className={styles.startOptionIcon}><Train size={28}/></div><div className={styles.startOptionText}><span className={styles.startOptionTitle}>Ohne Auto</span><span className={styles.startOptionDesc}>Zum Beispiel Homeoffice, Zug oder Mitfahrt.</span></div><ArrowRight size={22}/></button>
+    </div>
+    {mode === 'start' && <button className={styles.kmStandSkip} onClick={() => chooseVehicle('undecided')}>Später entscheiden</button>}
+  </>;
 
   const renderDayInfoCard = () => {
     if (!dayContext && !blockingDate) return null;
@@ -292,7 +336,7 @@ export const DayTrackingModal: React.FC<DayTrackingModalProps> = ({
 
   return (
     <div className={styles.overlay}>
-      <div className={`${styles.modal} ${mode === 'force_close' || mode === 'close_previous' ? styles.forceClose : ''}`}>
+      <div role="dialog" aria-modal="true" aria-label={mode === 'start' ? 'Tag starten' : 'Tagesdaten'} className={`${styles.modal} ${mode === 'force_close' || mode === 'close_previous' ? styles.forceClose : ''}`}>
         {/* Header */}
         <div className={styles.header}>
           <h2 className={styles.title}>
@@ -300,6 +344,7 @@ export const DayTrackingModal: React.FC<DayTrackingModalProps> = ({
             {mode === 'end' && 'Tag beenden'}
             {mode === 'force_close' && 'Zeiterfassung beenden'}
             {mode === 'km_pending' && 'KM-Stand nachtragen'}
+            {mode === 'vehicle' && 'Autonutzung ändern'}
             {mode === 'close_previous' && 'Offenen Tag abschliessen'}
           </h2>
           {canClose && (
@@ -318,8 +363,11 @@ export const DayTrackingModal: React.FC<DayTrackingModalProps> = ({
           )}
 
           {/* Start Mode */}
+          {mode === 'vehicle' && renderVehicleChoice()}
+          {endVehicleTime ? renderVehicleChoice() : null}
           {mode === 'start' && (
             <>
+              {startStep === 'vehicle' && renderVehicleChoice()}
               {startStep === 'options' && (
                 <>
                   <div className={styles.currentTimeDisplay}>
@@ -376,7 +424,7 @@ export const DayTrackingModal: React.FC<DayTrackingModalProps> = ({
                   </button>
                   <button
                     className={styles.kmStandSkip}
-                    onClick={() => onStartDay(pendingSkipFahrzeit, undefined)}
+                    onClick={() => onStartDay(pendingSkipFahrzeit, undefined, 'with_car', startTime)}
                   >
                     Noch nicht beim Auto
                   </button>
@@ -386,7 +434,7 @@ export const DayTrackingModal: React.FC<DayTrackingModalProps> = ({
           )}
 
           {/* End Mode */}
-          {mode === 'end' && (
+          {!endVehicleTime && mode === 'end' && (
             <>
               {endStartKmStep ? renderStartKmBeforeEndStep() : endKmStep ? (
                 renderEndKmStep('Aktueller Kilometerstand nach der Heimfahrt', 'Tag beenden')
@@ -494,7 +542,7 @@ export const DayTrackingModal: React.FC<DayTrackingModalProps> = ({
           )}
 
           {/* Force Close Mode */}
-          {(mode === 'force_close' || mode === 'close_previous') && (
+          {!endVehicleTime && (mode === 'force_close' || mode === 'close_previous') && (
             <>
               {endStartKmStep ? renderStartKmBeforeEndStep() : endKmStep ? (
                 <div className={styles.kmStandSection}>
