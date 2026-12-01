@@ -198,7 +198,7 @@ const typeLabelFull: Record<string, string> = {
 // COMPONENT
 // ============================================================================
 
-export const VorbestellerHistoryPage: React.FC = () => {
+export const VorbestellerHistoryPage: React.FC<{ onResumeQuestionnaire?: (run: import('../../services/fragebogenService').GLHistoryRun) => void }> = ({ onResumeQuestionnaire }) => {
   const { user } = useAuth();
 
   // Data
@@ -1279,7 +1279,7 @@ export const VorbestellerHistoryPage: React.FC = () => {
           </div>
         </div>
 
-        <FragebogenHistorySection />
+        <FragebogenHistorySection onResume={onResumeQuestionnaire} />
       </div>
 
       {fotoModalWaveId && (

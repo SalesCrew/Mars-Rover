@@ -129,11 +129,11 @@ export async function createQuarterPricingHarnessBase(options = {}) {
   rest.post('/rest/v1/rpc/:fn',async(req,res)=>{
     try {
       const fn=req.params.fn;
-      if(!['import_quarter_prices','reconcile_wave_quarter_prices','correct_welle_submission_prices'].includes(fn))throw new Error('Unexpected fixture RPC');
+      if(!['import_quarter_prices','reconcile_wave_quarter_prices','correct_welle_submission_prices',...(options.allowedRpcs || [])].includes(fn))throw new Error('Unexpected fixture RPC');
       const keys=Object.keys(req.body),args=keys.map(k=>typeof req.body[k]==='object'&&req.body[k]!==null?JSON.stringify(req.body[k]):req.body[k]);
       const data=(await db.query(`select public.${ident(fn)}(${keys.map((k,i)=>`${ident(k)}=>$${i+1}`).join(',')}) as result`,args)).rows[0].result;
       res.json(data);
-    } catch(error){if(!['22023','40001'].includes(error.code))errors.push(error.message);res.status(400).json({message:error.message,code:error.code});}
+    } catch(error){if(!['22023','40001','42501'].includes(error.code))errors.push(error.message);res.status(400).json({message:error.message,code:error.code});}
   });
   const restApi=await listen(rest);
   process.env.SUPABASE_URL=restApi.origin;

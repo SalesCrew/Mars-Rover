@@ -273,7 +273,7 @@ const formatAnswerDisplay = (question: Question, value: any): string => {
   return String(value);
 };
 
-const FragebogenHistorySection: React.FC = () => {
+const FragebogenHistorySection: React.FC<{ onResume?: (run: GLHistoryRun) => void }> = ({ onResume }) => {
   const { user } = useAuth();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const photoTargetRef = useRef<{ runId: string; questionKey: string; questionId: string; fragebogenId: string; marketId: string } | null>(null);
@@ -290,6 +290,7 @@ const FragebogenHistorySection: React.FC = () => {
   const [savingRunId, setSavingRunId] = useState<string | null>(null);
   const [uploadingQuestionKey, setUploadingQuestionKey] = useState<string | null>(null);
   const [successRunId, setSuccessRunId] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<{ runId: string; message: string } | null>(null);
 
   const loadHistory = useCallback(async () => {
     if (!user?.id) return;
@@ -416,17 +417,20 @@ const FragebogenHistorySection: React.FC = () => {
   };
 
   const startEditing = (run: GLHistoryRun) => {
+    setSaveError(null);
     setEditingRunId(run.id);
     setSuccessRunId(null);
     setDraftByRun((prev) => ({ ...prev, [run.id]: buildDraftFromRun(run) }));
   };
 
   const cancelEditing = () => {
+    setSaveError(null);
     setEditingRunId(null);
     setSavingRunId(null);
   };
 
   const updateDraftValue = (runId: string, key: string, value: any) => {
+    setSaveError((previous) => previous?.runId === runId ? null : previous);
     setDraftByRun((prev) => ({
       ...prev,
       [runId]: {
@@ -516,14 +520,15 @@ const FragebogenHistorySection: React.FC = () => {
     }
 
     setSavingRunId(run.id);
-    setError(null);
+    setSaveError(null);
     try {
-      await fragebogenService.responses.update(run.id, payloads, user?.id);
+      if (run.deferred) await fragebogenService.responses.saveDeferred(run, payloads, false);
+      else await fragebogenService.responses.update(run.id, payloads, user?.id);
       setSuccessRunId(run.id);
       setEditingRunId(null);
       await loadHistory();
     } catch (err: any) {
-      setError(err?.message || 'Antworten konnten nicht gespeichert werden.');
+      setSaveError({ runId: run.id, message: err?.message || 'Antworten konnten nicht gespeichert werden.' });
     } finally {
       setSavingRunId(null);
     }
@@ -805,7 +810,7 @@ const FragebogenHistorySection: React.FC = () => {
                               <div className={styles.fbRunInfo}>
                                 <span className={styles.fbRunTitle}>{run.fragebogen?.name || 'Fragebogen'}</span>
                                 <span className={styles.fbRunMeta}>
-                                  Gestartet: {formatRunDate(run.started_at)}
+                                  {run.deferred ? `Marktbesuch: ${new Date(run.deferred.visitDate + 'T12:00:00').toLocaleDateString('de-AT')}` : `Gestartet: ${formatRunDate(run.started_at)}`}
                                   {run.completed_at ? ` · Abgeschlossen: ${formatRunDate(run.completed_at)}` : ''}
                                 </span>
                               </div>
@@ -816,7 +821,7 @@ const FragebogenHistorySection: React.FC = () => {
                                   </span>
                                 ) : null}
                                 <span className={`${styles.fbRunStatus} ${run.status === 'completed' ? styles.fbRunStatusDone : styles.fbRunStatusOpen}`}>
-                                  {run.status === 'completed' ? 'Completed' : 'In Progress'}
+                                  {run.status === 'completed' ? 'Erledigt' : run.deferred ? 'Für später' : 'In Bearbeitung'}
                                 </span>
                                 <CaretDown size={14} className={`${styles.fbRunChevron} ${runExpanded ? styles.open : ''}`} />
                               </div>
@@ -845,16 +850,17 @@ const FragebogenHistorySection: React.FC = () => {
                                     <button
                                       type="button"
                                       className={styles.fbEditButton}
-                                      onClick={() => startEditing(run)}
-                                      disabled={run.gebietsleiter_id !== user?.id}
+                                      onClick={() => run.deferred?.canResume ? onResume?.(run) : startEditing(run)}
+                                      disabled={run.gebietsleiter_id !== user?.id || (run.deferred?.canResume && !onResume)}
                                     >
                                       <PencilSimple size={14} weight="bold" />
-                                      Antworten bearbeiten
+                                      {run.deferred?.canResume ? 'Fortsetzen' : 'Antworten bearbeiten'}
                                     </button>
                                   )}
                                   {successRunId === run.id ? <span className={styles.fbSuccess}>Gespeichert</span> : null}
                                 </div>
 
+                                {saveError?.runId === run.id && <div role="alert" className={styles.fbErrorBox}>{saveError.message}</div>}
                                 <div className={styles.fbQuestionList}>
                                   {visibleQuestions.map((questionContext) => {
                                     const questionKey = getAnswerKey(questionContext.moduleId, questionContext.question.id);

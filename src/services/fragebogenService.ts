@@ -254,6 +254,7 @@ export interface GLHistoryModule {
 }
 
 export interface GLHistoryRun extends Response {
+  deferred?: { visitId: string; visitDate: string; openedAt: string; answerToken: string; canResume: boolean };
   fragebogen?: {
     id: string;
     name: string;
@@ -776,9 +777,43 @@ export const responsesApi = {
    */
   async getGLHistory(glId: string): Promise<GLHistoryRun[]> {
     const params = new URLSearchParams({ requester_gebietsleiter_id: glId });
-    const response = await fetch(`${FRAGEBOGEN_API}/responses/gl-history/${glId}?${params.toString()}`);
+    const [response, deferredResponse] = await Promise.all([
+      fetch(`${FRAGEBOGEN_API}/responses/gl-history/${glId}?${params.toString()}`),
+      fetch(`${FRAGEBOGEN_API}/responses/deferred`)
+    ]);
     if (!response.ok) throw new Error('Failed to fetch fragebogen history');
+    if (!deferredResponse.ok) throw new Error('Gesicherte Nachträge konnten nicht geladen werden. Bitte erneut versuchen.');
+    const [history, deferred]: [GLHistoryRun[], GLHistoryRun[]] = await Promise.all([response.json(), deferredResponse.json()]);
+    const runs = new Map(history.map(run => [run.id, run]));
+    deferred.forEach(run => runs.set(run.id, { ...runs.get(run.id), ...run }));
+    return [...runs.values()].sort((a, b) => b.started_at.localeCompare(a.started_at));
+  },
+
+  async defer(visitId: string, fragebogenId: string): Promise<{ response_id: string }> {
+    const response = await fetch(`${FRAGEBOGEN_API}/responses/defer`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ visit_id: visitId, fragebogen_id: fragebogenId }) });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || 'Fragebogen konnte nicht für später gesichert werden.');
+    return result;
+  },
+
+  async getDeferredForMarket(marketId: string): Promise<GLHistoryRun[]> {
+    const response = await fetch(`${FRAGEBOGEN_API}/responses/deferred?market_id=${encodeURIComponent(marketId)}`);
+    if (!response.ok) throw new Error('Gesicherte Fragebögen konnten nicht geprüft werden. Bitte erneut versuchen.');
     return response.json();
+  },
+
+  async abortVisit(visitId: string | null, marketId: string, responseIds: string[]): Promise<void> {
+    const response = await fetch(`${FRAGEBOGEN_API}/responses/abort-visit`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ visit_id: visitId, market_id: marketId, response_ids: responseIds }) });
+    const result = await response.json();
+    if (!response.ok || result.deleted !== true) throw new Error(result.error || 'Einsatz konnte nicht gelöscht werden.');
+  },
+
+  async saveDeferred(run: GLHistoryRun, answers: AnswerPayload[], complete: boolean): Promise<Response & { answers: ResponseAnswer[]; answer_token: string }> {
+    const response = await fetch(`${FRAGEBOGEN_API}/responses/deferred/${run.id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ answers, complete, answer_token: run.deferred?.answerToken }) });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || 'Nachtrag konnte nicht gespeichert werden.');
+    return result;
   },
 
   /**

@@ -4,6 +4,7 @@ export { testId };
 export const actor=testId(99);
 export async function createQuarterPricingHarness(options = {}) {
   return createQuarterPricingHarnessBase({
+    allowedRpcs: options.allowedRpcs,
     prepareData:async(db)=>{
       await db.exec(`
         create role anon;create role authenticated;create role service_role bypassrls;

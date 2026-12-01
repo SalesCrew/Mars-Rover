@@ -1275,6 +1275,10 @@
     flex-direction: column;
     align-items: stretch;
   }
+  .fbMarketHeader .fbHeaderRight {
+    width: auto;
+    margin-left: auto;
+  }
   .fbEditButton,
   .fbSaveButton,
   .fbCancelButton {

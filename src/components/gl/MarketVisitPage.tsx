@@ -1,3 +1,6 @@
+import { DeferQuestionnaireDialog } from './DeferQuestionnaireDialog';
+import { readDeferredDraft, saveDeferredDraft, clearDeferredDraft } from '../../services/deferredQuestionnaireDraft';
+import type { GLHistoryRun } from '../../services/fragebogenService';
 import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import { 
   ArrowLeft, 
@@ -124,7 +127,7 @@ interface ModuleRule {
   target_local_ids: string[];
 }
 
-interface Module {
+export interface VisitQuestionnaireModule {
   id: string;
   moduleInstanceId?: string;
   fragebogenId?: string;
@@ -146,11 +149,12 @@ type QuestionWithContext = Question & {
 
 interface MarketVisitPageProps {
   market: Market;
-  modules: Module[];
+  modules: VisitQuestionnaireModule[];
   fragebogenId?: string;
   fragebogenIds?: string[];
   zeiterfassungActive?: boolean;
   resumeData?: PersistedVisit;
+  deferredRun?: GLHistoryRun;
   onClose: () => void;
   onComplete: (answers: Record<string, any>) => void;
   onOpenVorbesteller: () => void;
@@ -204,8 +208,9 @@ export const MarketVisitPage: React.FC<MarketVisitPageProps> = ({
   modules,
   fragebogenId,
   fragebogenIds,
-  zeiterfassungActive = true,
+  zeiterfassungActive: requestedZeiterfassung = true,
   resumeData,
+  deferredRun,
   onClose,
   onComplete,
   onOpenVorbesteller,
@@ -213,6 +218,10 @@ export const MarketVisitPage: React.FC<MarketVisitPageProps> = ({
   onOpenProduktrechner
 }) => {
   const { user } = useAuth();
+  const zeiterfassungActive = requestedZeiterfassung && !deferredRun;
+  const deferredRunRef = useRef(deferredRun);
+  const deferredSaveRef = useRef<Promise<boolean> | null>(null);
+  const deferredDraft = useMemo(() => deferredRun ? readDeferredDraft(deferredRun) : null, [deferredRun]);
   // Flatten all questions with module context
   const allQuestions = useMemo(
     () =>
@@ -237,12 +246,33 @@ export const MarketVisitPage: React.FC<MarketVisitPageProps> = ({
     [modules, fragebogenId, fragebogenIds]
   );
 
-  const [currentIndex, setCurrentIndex] = useState(0);
+  const deferredInitialAnswers = useMemo(() => {
+    if (!deferredRun) return {};
+    const values: Record<string, unknown> = {};
+    for (const question of allQuestions) {
+      const answer = deferredRun.answers.find(a => a.module_id === question.moduleId && a.question_id === question.id);
+      if (!answer) continue;
+      values[question.questionKey] = typeof answer.answer_boolean === 'boolean' ? answer.answer_boolean
+        : answer.answer_numeric != null ? answer.answer_numeric
+        : answer.answer_json != null ? answer.answer_json
+        : answer.answer_file_url || answer.answer_text;
+    }
+    return { ...values, ...deferredDraft?.answers };
+  }, [deferredRun, deferredDraft, allQuestions]);
+  const [currentIndex, setCurrentIndex] = useState(() => {
+    if (!deferredRun) return 0;
+    const firstOpen = allQuestions.findIndex(question => {
+      const value = deferredInitialAnswers[question.questionKey];
+      return value == null || (typeof value === 'string' && !value.trim()) || (Array.isArray(value) && value.length === 0)
+        || (typeof value === 'object' && Object.keys(value).length === 0);
+    });
+    return firstOpen < 0 ? 0 : firstOpen;
+  });
   const [answers, setAnswers] = useState<Record<string, any>>(
-    () => (resumeData?.questionnaireAnswers as Record<string, any> | undefined) || {}
+    () => deferredRun ? deferredInitialAnswers : (resumeData?.questionnaireAnswers as Record<string, any> | undefined) || {}
   );
   const answersRef = useRef<Record<string, any>>(
-    (resumeData?.questionnaireAnswers as Record<string, any> | undefined) || {}
+    deferredRun ? deferredInitialAnswers : (resumeData?.questionnaireAnswers as Record<string, any> | undefined) || {}
   );
   const [isCompleted, setIsCompleted] = useState(false);
   
@@ -257,13 +287,13 @@ export const MarketVisitPage: React.FC<MarketVisitPageProps> = ({
 
   // Pending answer sync queue — keyed by questionId, stores the latest un-synced value.
   // Navigation never waits for this; it is flushed in the background and before completion.
-  const restoredPendingKeys = Array.isArray(resumeData?.pendingQuestionKeys)
+  const restoredPendingKeys = deferredRun ? deferredDraft?.pendingKeys || [] : Array.isArray(resumeData?.pendingQuestionKeys)
     ? resumeData.pendingQuestionKeys
     : Object.keys(resumeData?.questionnaireAnswers || {});
   const restoredPendingAnswers = new Map<string, { question: QuestionWithContext; value: any }>();
   restoredPendingKeys.forEach((questionKey) => {
     const question = allQuestions.find((candidate) => candidate.questionKey === questionKey);
-    const value = resumeData?.questionnaireAnswers?.[questionKey];
+    const value = deferredRun ? deferredInitialAnswers[questionKey] : resumeData?.questionnaireAnswers?.[questionKey];
     if (question && value !== undefined) {
       restoredPendingAnswers.set(questionKey, { question, value });
     }
@@ -288,7 +318,7 @@ export const MarketVisitPage: React.FC<MarketVisitPageProps> = ({
   
   // Zeiterfassung state - if no fragebogen, go directly to 'end' step
   const [zeiterfassungStep, setZeiterfassungStep] = useState<'start' | 'questions' | 'end' | null>(
-    hasFragebogen ? 'questions' : 'end'
+    hasFragebogen && !resumeData?.questionnaireDeferred ? 'questions' : 'end'
   );
   const [zeiterfassung, setZeiterfassung] = useState(() => ({
     fahrzeitVon: '',
@@ -313,6 +343,10 @@ export const MarketVisitPage: React.FC<MarketVisitPageProps> = ({
 
   const persistQuestionnaireDraft = (nextAnswers: Record<string, any>) => {
     if (!user?.id) return;
+    if (deferredRunRef.current) {
+      saveDeferredDraft(deferredRunRef.current, nextAnswers, Array.from(pendingAnswersRef.current.keys()));
+      return;
+    }
 
     const questionnaireState = {
       questionnaireAnswers: nextAnswers,
@@ -360,11 +394,19 @@ export const MarketVisitPage: React.FC<MarketVisitPageProps> = ({
   // Quick actions button state
   const [quickActionsExpanded, setQuickActionsExpanded] = useState(false);
   const quickActionsRef = useRef<HTMLDivElement>(null);
-  const [isMiniCrmOpen, setIsMiniCrmOpen] = useState(true);
+  const [isMiniCrmOpen, setIsMiniCrmOpen] = useState(!deferredRun);
   const [visitCrmContext, setVisitCrmContext] = useState<VisitCrmContext | null>(null);
   const [visitCrmLoading, setVisitCrmLoading] = useState(false);
   const [visitCrmError, setVisitCrmError] = useState<string | null>(null);
   const [isAbortingVisit, setIsAbortingVisit] = useState(false);
+  const [showDeferDialog, setShowDeferDialog] = useState(false);
+  const [exitStartTime, setExitStartTime] = useState('');
+  const [exitEndTime, setExitEndTime] = useState('');
+  const isAbortingVisitRef = useRef(false);
+  const visitCreationRef = useRef<ReturnType<typeof fragebogenService.zeiterfassung.submit> | null>(null);
+  const [isDeferring, setIsDeferring] = useState(false);
+  const [deferError, setDeferError] = useState<string | null>(null);
+  const [questionnaireDeferred, setQuestionnaireDeferred] = useState(!!resumeData?.questionnaireDeferred);
   const photoInputRef = useRef<HTMLInputElement>(null);
   const photoQuestionRef = useRef<QuestionWithContext | null>(null);
   const [photoUploadInProgressKey, setPhotoUploadInProgressKey] = useState<string | null>(null);
@@ -453,11 +495,19 @@ export const MarketVisitPage: React.FC<MarketVisitPageProps> = ({
   }, [market?.id, user?.id]);
 
   useEffect(() => {
+    if (deferredRun) return;
     setIsMiniCrmOpen(true);
     void loadVisitCrmContext();
-  }, [loadVisitCrmContext]);
+  }, [loadVisitCrmContext, deferredRun]);
+
+  const createVisitEntry = async (payload: Parameters<typeof fragebogenService.zeiterfassung.submit>[0]) => {
+    const request = fragebogenService.zeiterfassung.submit(payload);
+    visitCreationRef.current = request;
+    try { return await request; } finally { if (visitCreationRef.current === request) visitCreationRef.current = null; }
+  };
 
   const startMarketVisit = async () => {
+    if (deferredRun) return;
     const now = new Date();
     const startTime = `${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')}`;
     setZeiterfassung(prev => ({
@@ -469,7 +519,7 @@ export const MarketVisitPage: React.FC<MarketVisitPageProps> = ({
 
     if (user?.id) {
       try {
-        const result = await fragebogenService.zeiterfassung.submit({
+        const result = await createVisitEntry({
           gebietsleiter_id: user.id,
           market_id: market.id,
           besuchszeit_von: startTime
@@ -525,6 +575,7 @@ export const MarketVisitPage: React.FC<MarketVisitPageProps> = ({
    * Returns the responseId on success, or null on failure (sets saveError).
    */
   const ensureResponseRun = async (targetFragebogenId?: string): Promise<string | null> => {
+    if (deferredRunRef.current) return deferredRunRef.current.id;
     const resolvedFragebogenId = targetFragebogenId || fragebogenId || fragebogenIds?.[0];
     if (!resolvedFragebogenId || !hasFragebogen || !user?.id) return null;
     if (responseIdByFragebogenIdRef.current[resolvedFragebogenId]) {
@@ -872,6 +923,7 @@ export const MarketVisitPage: React.FC<MarketVisitPageProps> = ({
   };
 
   const storeQuestionAnswer = (question: QuestionWithContext, value: any) => {
+    if (isAbortingVisitRef.current) return;
     const nextAnswers = { ...answersRef.current, [question.questionKey]: value };
     answersRef.current = nextAnswers;
     pendingAnswersRef.current.set(question.questionKey, { question, value });
@@ -973,6 +1025,10 @@ export const MarketVisitPage: React.FC<MarketVisitPageProps> = ({
 
   /** Build a typed AnswerPayload from a raw answer value */
   const buildAnswerPayload = (question: QuestionWithContext, value: any) => {
+    if (deferredRun && (value == null || (typeof value === 'string' && !value.trim()) || (Array.isArray(value) && value.length === 0)
+      || (typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === 0))) {
+      return { question_id: question.id, module_id: question.moduleId, question_type: question.type, clear: true };
+    }
     if (value === undefined || value === null) return null;
     const base = { question_id: question.id, module_id: question.moduleId, question_type: question.type as any };
     switch (question.type) {
@@ -1014,6 +1070,35 @@ export const MarketVisitPage: React.FC<MarketVisitPageProps> = ({
    * Re-entrant-safe: a concurrent flush is skipped and the caller gets an accurate empty-check result.
    */
   const flushPendingAnswers = async (): Promise<boolean> => {
+    if (isAbortingVisitRef.current) return false;
+    if (isAbortingVisitRef.current) return false;
+    if (deferredRunRef.current) {
+      if (deferredSaveRef.current) {
+        if (!(await deferredSaveRef.current)) return false;
+        return pendingAnswersRef.current.size === 0 || flushPendingAnswers();
+      }
+      if (pendingAnswersRef.current.size === 0) return true;
+      const entries = Array.from(pendingAnswersRef.current.entries());
+      const payloads = entries.map(([, {question,value}]) => buildAnswerPayload(question,value)).filter(payload => payload !== null);
+      const save = (async () => {
+        try {
+          const run = deferredRunRef.current!;
+          const result = await fragebogenService.responses.saveDeferred(run, payloads, false);
+          deferredRunRef.current = { ...run, ...result, deferred: { ...run.deferred!, answerToken: result.answer_token } };
+          for (const [k,entry] of entries) if (pendingAnswersRef.current.get(k) === entry) pendingAnswersRef.current.delete(k);
+          setSyncError(null);
+          return true;
+        } catch (error: unknown) {
+          setSyncError(error instanceof Error ? error.message : 'Antworten konnten nicht gespeichert werden.');
+          return false;
+        } finally {
+          setPendingSyncCount(pendingAnswersRef.current.size);
+          persistQuestionnaireDraft(answersRef.current);
+        }
+      })();
+      deferredSaveRef.current = save;
+      try { return await save; } finally { deferredSaveRef.current = null; }
+    }
     if (isSyncingRef.current) return pendingAnswersRef.current.size === 0;
     if (pendingAnswersRef.current.size === 0) return true;
     if (!hasFragebogen) {
@@ -1025,6 +1110,8 @@ export const MarketVisitPage: React.FC<MarketVisitPageProps> = ({
     isSyncingRef.current = true;
     try {
       for (const [questionKey, { question, value }] of Array.from(pendingAnswersRef.current.entries())) {
+        if (isAbortingVisitRef.current) break;
+        if (isAbortingVisitRef.current) break;
         const payload = buildAnswerPayload(question, value);
         if (!payload) {
           pendingAnswersRef.current.delete(questionKey);
@@ -1071,6 +1158,18 @@ export const MarketVisitPage: React.FC<MarketVisitPageProps> = ({
   }, [market.id, user?.id]);
 
   const completeAllResponseRuns = async (): Promise<boolean> => {
+    if (deferredRunRef.current) {
+      try {
+        const run = deferredRunRef.current;
+        const result = await fragebogenService.responses.saveDeferred(run, [], true);
+        deferredRunRef.current = { ...run, ...result, deferred: { ...run.deferred!, answerToken: result.answer_token, canResume: false } };
+        clearDeferredDraft(run);
+        return true;
+      } catch (error: unknown) {
+        setSaveError(error instanceof Error ? error.message : 'Fragebogen konnte nicht abgeschlossen werden.');
+        return false;
+      }
+    }
     const responseIds = Object.values(responseIdByFragebogenIdRef.current);
     if (responseIds.length === 0) return true;
     for (const id of responseIds) {
@@ -1129,7 +1228,7 @@ export const MarketVisitPage: React.FC<MarketVisitPageProps> = ({
           const allCompleted = await completeAllResponseRuns();
           if (!allCompleted) {
             setIsSavingAnswer(false);
-            setSaveError('Abschluss konnte nicht gespeichert werden. Bitte erneut versuchen.');
+            if (!deferredRun) setSaveError('Abschluss konnte nicht gespeichert werden. Bitte erneut versuchen.');
             return;
           }
           setIsSavingAnswer(false);
@@ -1151,7 +1250,7 @@ export const MarketVisitPage: React.FC<MarketVisitPageProps> = ({
       }
 
       // Flush any pending answers before completing the response run
-      if (hasFragebogen) {
+      if (hasFragebogen && !questionnaireDeferred) {
         setIsSavingAnswer(true);
         const allFlushed = await flushPendingAnswers();
         if (!allFlushed) {
@@ -1338,6 +1437,10 @@ export const MarketVisitPage: React.FC<MarketVisitPageProps> = ({
   ]);
 
   const handleCompleteAndClose = async () => {
+    if (deferredRun) {
+      onComplete({ responseId: deferredRun.id });
+      return;
+    }
     if (isFinalSyncInFlight) return;
 
     setShowFinalSaveErrorModal(false);
@@ -1365,51 +1468,90 @@ export const MarketVisitPage: React.FC<MarketVisitPageProps> = ({
     });
   };
 
-  const handleAbortVisit = async () => {
-    const confirmed = window.confirm(
-      'Marktbesuch wirklich abbrechen?\nAlle bisher gespeicherten Antworten dieses Besuchs werden gelöscht.'
-    );
-    if (!confirmed) return;
+  const openExitDialog = () => {
+    setDeferError(null);
+    setExitStartTime(zeiterfassung.besuchszeitVon);
+    setExitEndTime(zeiterfassung.besuchszeitBis || getCurrentTime());
+    setShowDeferDialog(true);
+  };
 
-    setIsAbortingVisit(true);
-    setSaveError(null);
-    setSyncError(null);
-
+  const handleDeferQuestionnaires = async () => {
+    if (isDeferring || !user?.id) return;
+    setIsDeferring(true); setDeferError(null);
     try {
-      // Stop tracking new pending work and wait for response-run creation promises,
-      // so we can clean up all created runs deterministically.
-      pendingAnswersRef.current.clear();
-      setPendingSyncCount(0);
-
-      const inFlightCreations = Object.values(responseCreationInFlightRef.current).filter(Boolean) as Promise<string | null>[];
-      const creationResults = await Promise.allSettled(inFlightCreations);
-      const createdIds = creationResults
-        .filter((r): r is PromiseFulfilledResult<string | null> => r.status === 'fulfilled')
-        .map((r) => r.value)
-        .filter((id): id is string => Boolean(id));
-
-      const responseIds = Array.from(
-        new Set([...Object.values(responseIdByFragebogenIdRef.current), ...createdIds].filter(Boolean))
-      );
-
-      if (user?.id) {
-        await Promise.all(responseIds.map((id) => fragebogenService.responses.deleteRun(id, user.id)));
-      } else if (responseIds.length > 0) {
-        throw new Error('Benutzer nicht erkannt. Bitte neu anmelden.');
+      if (photoUploadInProgressKey) throw new Error('Ein Foto wird noch hochgeladen. Bitte kurz warten und erneut versuchen.');
+      if (deferredRun) {
+        if (!(await flushPendingAnswers())) throw new Error('Antworten konnten nicht gespeichert werden. Deine Eingaben bleiben erhalten. Bitte erneut versuchen.');
+        setShowDeferDialog(false);
+        onClose();
+        return;
       }
-
-      if (submissionId) {
-        await fragebogenService.zeiterfassung.deleteEntry(submissionId);
+      const validation = getVisitTimeValidationError(exitStartTime, exitEndTime, true);
+      if (validation) throw new Error(validation.message);
+      const payload = { besuchszeit_von: exitStartTime, besuchszeit_bis: exitEndTime,
+        kommentar: zeiterfassung.kommentar, food_prozent: zeiterfassung.foodProzent };
+      const pendingCreation = visitCreationRef.current ? await visitCreationRef.current : null;
+      let visitId = submissionId || pendingCreation?.id;
+      if (!visitId) {
+        const created = await createVisitEntry({ ...payload, gebietsleiter_id: user.id, market_id: market.id });
+        visitId = created.id;
+        setSubmissionId(visitId);
+      } else {
+        await fragebogenService.zeiterfassung.update(visitId, payload);
       }
-
+      const nextTimes = { ...zeiterfassung, besuchszeitVon: exitStartTime, besuchszeitBis: exitEndTime,
+        marketStartTime: exitStartTime, marketEndTime: exitEndTime };
+      setZeiterfassung(nextTimes);
+      setVisitStarted(true);
+      setBesuchszeitRunning(false);
+      saveActiveVisit({ submissionId: visitId, glId: user.id, marketId: market.id, marketName: market.name,
+        marketChain: market.chain || '', besuchszeitVon: exitStartTime, besuchszeitBis: exitEndTime,
+        kommentar: zeiterfassung.kommentar, foodProzent: zeiterfassung.foodProzent, distanzKm: '', pendingSync: {},
+        modules, fragebogenIds: fragebogenIds || (fragebogenId ? [fragebogenId] : []),
+        responseIdByFragebogenId: responseIdByFragebogenIdRef.current, questionnaireAnswers: answersRef.current,
+        pendingQuestionKeys: Array.from(pendingAnswersRef.current.keys()), savedAt: new Date().toISOString() });
+      if (!(await flushPendingAnswers())) throw new Error('Einige Antworten sind noch nicht gespeichert. Deine Eingaben bleiben erhalten. Bitte erneut versuchen.');
+      const ids = Array.from(new Set([...(fragebogenIds || []), fragebogenId, ...modules.map(m => m.fragebogenId)].filter(Boolean))) as string[];
+      const next = { ...responseIdByFragebogenIdRef.current };
+      for (const id of ids) next[id] = (await fragebogenService.responses.defer(visitId, id)).response_id;
+      responseIdByFragebogenIdRef.current = next; setResponseIdByFragebogenId(next);
+      setQuestionnaireDeferred(true);
+      updateActiveVisit({ questionnaireDeferred: true, responseIdByFragebogenId: next });
+      setShowDeferDialog(false);
       clearActiveVisit();
+      onComplete({ ...answersRef.current, zeiterfassung: nextTimes, submissionId: visitId, responseIdByFragebogenId: next });
+    } catch (error: unknown) { setDeferError(error instanceof Error ? error.message : 'Speichern nicht möglich. Bitte erneut versuchen.'); }
+    finally { setIsDeferring(false); }
+  };
+
+  const handleAbortVisit = async () => {
+    if (isAbortingVisit || isDeferring) return;
+    const pendingBefore = new Map(pendingAnswersRef.current);
+    let deleted = false;
+    isAbortingVisitRef.current = true;
+    setIsAbortingVisit(true); setDeferError(null);
+    try {
+      pendingAnswersRef.current.clear(); setPendingSyncCount(0);
+      const inFlight = Object.values(responseCreationInFlightRef.current).filter(Boolean) as Promise<string | null>[];
+      const results = await Promise.allSettled(inFlight);
+      const createdIds = results.filter((r): r is PromiseFulfilledResult<string | null> => r.status === 'fulfilled')
+        .map(r => r.value).filter((id): id is string => Boolean(id));
+      const createdVisit = visitCreationRef.current ? await visitCreationRef.current.catch(() => null) : null;
+      const responseIds = Array.from(new Set([...Object.values(responseIdByFragebogenIdRef.current), ...createdIds,
+        ...(deferredRun ? [deferredRun.id] : [])]));
+      const visitId = deferredRun?.deferred?.visitId || submissionId || createdVisit?.id || null;
+      await fragebogenService.responses.abortVisit(visitId, market.id, responseIds);
+      deleted = true;
+      if (deferredRun) clearDeferredDraft(deferredRun);
+      if (!deferredRun || getActiveVisit()?.submissionId === visitId) clearActiveVisit();
+      setShowDeferDialog(false);
       onClose();
-    } catch (error) {
-      console.error('Error aborting market visit cleanup:', error);
-      setSaveError('Besuch konnte nicht vollständig abgebrochen werden. Bitte erneut versuchen.');
-    } finally {
-      setIsAbortingVisit(false);
-    }
+    } catch (error: unknown) {
+      for (const [key, value] of pendingBefore) if (!pendingAnswersRef.current.has(key)) pendingAnswersRef.current.set(key, value);
+      setPendingSyncCount(pendingAnswersRef.current.size);
+      persistQuestionnaireDraft(answersRef.current);
+      setDeferError(error instanceof Error ? error.message : 'Einsatz konnte nicht gelöscht werden. Bitte erneut versuchen.');
+    } finally { if (!deleted) isAbortingVisitRef.current = false; setIsAbortingVisit(false); }
   };
 
   const handlePrev = () => {
@@ -2005,7 +2147,7 @@ export const MarketVisitPage: React.FC<MarketVisitPageProps> = ({
           <div className={styles.completedIcon}>
             <Check size={48} weight="bold" />
           </div>
-          <h2>Marktbesuch abgeschlossen</h2>
+          <h2>{deferredRun ? 'Fragebogen abgeschlossen' : 'Marktbesuch abgeschlossen'}</h2>
           <p className={completionPendingSync ? styles.completedWarningText : undefined}>
             {completionPendingSync
               ? 'Speicherung noch nicht abgeschlossen. Bitte bei stabiler Internetverbindung erneut speichern.'
@@ -2077,7 +2219,7 @@ export const MarketVisitPage: React.FC<MarketVisitPageProps> = ({
           </div>
           
           <button className={styles.closeButton} onClick={handleCompleteAndClose} disabled={isFinalSyncInFlight}>
-            {isFinalSyncInFlight ? 'Speichert…' : completionPendingSync ? 'Erneut speichern' : 'Zurück zur Übersicht'}
+            {isFinalSyncInFlight ? 'Speichert…' : completionPendingSync ? 'Erneut speichern' : deferredRun ? 'Zurück zur Historie' : 'Zurück zur Übersicht'}
           </button>
           {showFinalSaveErrorModal && (
             <div className={styles.finalSaveModalOverlay}>
@@ -2135,12 +2277,10 @@ export const MarketVisitPage: React.FC<MarketVisitPageProps> = ({
         <div className={styles.container}>
           <button
             className={styles.closeButtonTop}
-            onClick={() => {
-              void handleAbortVisit();
-            }}
-            disabled={isAbortingVisit}
-            title="Marktbesuch abbrechen"
-            aria-label="Marktbesuch abbrechen"
+            onClick={openExitDialog}
+            disabled={isAbortingVisit || (Boolean(deferredRun) && isSavingAnswer)}
+            title="Einsatz verlassen"
+            aria-label="Einsatz verlassen"
           >
             <X size={20} weight="bold" />
           </button>
@@ -2161,6 +2301,10 @@ export const MarketVisitPage: React.FC<MarketVisitPageProps> = ({
             {zeiterfassungStep === 'questions' && !currentQuestion && totalQuestions === 0 && 'Marktbesuch'}
           </div>
 
+          {questionnaireDeferred && <div role="status" style={{ padding: '12px 16px', marginBottom: 16, background: '#eff6ff', borderRadius: 12, color: '#1d4ed8', fontSize: 13 }}>Fragebogen für später gespeichert. Du findest ihn unter Historie → Fragebogen.</div>}
+          {showDeferDialog && <DeferQuestionnaireDialog marketName={market.name} saving={isDeferring || isAbortingVisit} error={deferError}
+            times={deferredRun ? undefined : { start: exitStartTime, end: exitEndTime, onStart: setExitStartTime, onEnd: setExitEndTime }}
+            onContinue={() => setShowDeferDialog(false)} onDefer={() => { void handleDeferQuestionnaires(); }} onAbort={() => { void handleAbortVisit(); }} />}
           {/* Content - no card container */}
           <div className={styles.content}>
             {zeiterfassungStep === 'start' ? (
@@ -2281,7 +2425,7 @@ export const MarketVisitPage: React.FC<MarketVisitPageProps> = ({
           <button 
             className={styles.navButton}
             onClick={handlePrev}
-            disabled={zeiterfassungStep === 'start' || (zeiterfassungStep === 'questions' && !hasPrevVisibleQuestion)}
+            disabled={zeiterfassungStep === 'start' || (questionnaireDeferred && zeiterfassungStep === 'end') || (zeiterfassungStep === 'questions' && !hasPrevVisibleQuestion)}
           >
             <ArrowLeft size={20} />
             <span>Zurück</span>
@@ -2294,7 +2438,7 @@ export const MarketVisitPage: React.FC<MarketVisitPageProps> = ({
           >
             <span>
               {zeiterfassungStep === 'end' || (!zeiterfassungActive && !hasNextVisibleQuestion) 
-                ? 'Abschließen' 
+                ? deferredRun ? 'Fragebogen abschließen' : 'Abschließen'
                 : isSavingAnswer ? 'Speichern…' : 'Weiter'}
             </span>
             {zeiterfassungStep === 'end' || (!zeiterfassungActive && !hasNextVisibleQuestion) 

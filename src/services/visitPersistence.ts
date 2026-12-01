@@ -27,6 +27,7 @@ export interface PersistedVisit {
   pendingSync: PendingSync;
   modules: any[];
   questionnaireAnswers?: Record<string, unknown>;
+  questionnaireDeferred?: boolean;
   pendingQuestionKeys?: string[];
   savedAt: string;
 }

@@ -1,0 +1,12 @@
+import {spawn} from 'node:child_process';
+import {mkdir,writeFile} from 'node:fs/promises';
+import {fileURLToPath} from 'node:url';
+import {createActualAppHarness} from './helpers/perfect-store-actual-app-harness.mjs';
+const h=await createActualAppHarness(),root=fileURLToPath(new URL('../',import.meta.url)),folder=root+'outputs/perfect-store-actual-app';await mkdir(folder,{recursive:true});
+const port=5275,origin='http://127.0.0.1:'+port,config=folder+'/vite.config.mjs';
+await writeFile(config,'export default '+JSON.stringify({root,envDir:false,define:{'import.meta.env.VITE_API_URL':JSON.stringify(origin+'/api')},server:{host:'127.0.0.1',port,strictPort:true,headers:{'Content-Security-Policy':"connect-src 'self' ws://127.0.0.1:5275; form-action 'none'"},proxy:{'/api':h.origin,'/__test__':h.origin}}}));
+const vite=spawn(process.execPath,[root+'node_modules/vite/bin/vite.js','--config',config],{cwd:root,stdio:'inherit'});
+await writeFile(folder+'/server.json',JSON.stringify({pid:process.pid,origin,api:h.origin,url:origin+'/tests/perfect-store-actual-app.html',syntheticOnly:true,productionConnections:false}));
+console.log('ISOLATED_ACTUAL_APP '+JSON.stringify({url:origin+'/tests/perfect-store-actual-app.html',api:h.origin}));
+process.on('SIGTERM',async()=>{vite.kill('SIGTERM');await h.close();process.exit(0)});
+await new Promise(()=>{});

@@ -11,6 +11,8 @@ import { NaraIncentiveModal } from './NaraIncentiveModal';
 import { VorverkaufModal } from './VorverkaufModal';
 import { TourPage } from './TourPage';
 import { MarketVisitPage } from './MarketVisitPage';
+import { DeferredQuestionnairePage } from './DeferredQuestionnairePage';
+import type { GLHistoryRun } from '../../services/fragebogenService';
 import { Header } from './Header';
 import { ChatBubble } from './ChatBubble';
 import { PreorderNotification } from './PreorderNotification';
@@ -122,6 +124,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ data }) => {
     zeiterfassungActive: boolean;
     resumeData?: PersistedVisit;
   } | null>(null);
+  const [resumingQuestionnaire, setResumingQuestionnaire] = useState<GLHistoryRun | null>(null);
   const [notificationTrigger, setNotificationTrigger] = useState(0);
   const [isAdminPanelOpen, setIsAdminPanelOpen] = useState(false);
   const [glProfileData, setGlProfileData] = useState<any>(null);
@@ -792,7 +795,11 @@ export const Dashboard: React.FC<DashboardProps> = ({ data }) => {
             })
           );
           const completedSet = new Set(completedMap.completed_fragebogen_ids || []);
-          openMarketFragebogen = marketFragebogen.filter((f: any) => !completedSet.has(f.id));
+          const deferredRuns = await fragebogenService.responses.getDeferredForMarket(marketId);
+          const deferredSet = new Set(deferredRuns.filter(run => run.status === 'in_progress').map(run => run.fragebogen_id));
+          // A repeat visit must not relink or recreate an earlier deferred run.
+          // It remains resumable from the original visit in the history.
+          openMarketFragebogen = marketFragebogen.filter((f: any) => !completedSet.has(f.id) && !deferredSet.has(f.id));
         } catch (completionError) {
           console.error('Could not fetch completed fragebogen map:', completionError);
           alert('Fragebogen-Pruefung fehlgeschlagen. Bitte erneut versuchen.');
@@ -929,6 +936,10 @@ export const Dashboard: React.FC<DashboardProps> = ({ data }) => {
   void _handleNotificationClick; // Reserved for future use
 
   // If there's an active market visit, show the MarketVisitPage
+  if (resumingQuestionnaire) {
+    return <DeferredQuestionnairePage key={resumingQuestionnaire.id} run={resumingQuestionnaire}
+      onClose={() => setResumingQuestionnaire(null)} />;
+  }
   if (activeVisit) {
     return (
       <>
@@ -1099,7 +1110,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ data }) => {
           )}
 
           {activeTab === 'vorbesteller' && (
-            <VorbestellerHistoryPage />
+            <VorbestellerHistoryPage onResumeQuestionnaire={setResumingQuestionnaire} />
           )}
 
           {activeTab === 'profile' && (
