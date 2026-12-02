@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { X, ClockCountdown, Receipt, CaretDown, ArrowLeft, DownloadSimple } from '@phosphor-icons/react';
+import React, { useId, useState } from 'react';
+import { X, ClockCountdown, Receipt, ArrowLeft, DownloadSimple } from '@phosphor-icons/react';
 import styles from './ZeiterfassungExportModal.module.css';
 
 interface ZeiterfassungExportModalProps {
@@ -24,15 +24,12 @@ export const ZeiterfassungExportModal: React.FC<ZeiterfassungExportModalProps> =
   const [step, setStep] = useState<'choose' | 'diaeten'>('choose');
   const [selectedMonth, setSelectedMonth] = useState(now.getMonth());
   const [selectedYear, setSelectedYear] = useState(now.getFullYear());
-  const [showMonthDropdown, setShowMonthDropdown] = useState(false);
-  const [showYearDropdown, setShowYearDropdown] = useState(false);
+  const pickerId = useId();
 
   if (!isOpen) return null;
 
   const handleClose = () => {
     setStep('choose');
-    setShowMonthDropdown(false);
-    setShowYearDropdown(false);
     onClose();
   };
 
@@ -45,17 +42,17 @@ export const ZeiterfassungExportModal: React.FC<ZeiterfassungExportModalProps> =
 
   return (
     <div className={styles.overlay} onClick={handleClose}>
-      <div className={styles.modal} onClick={(e) => e.stopPropagation()}>
+      <div className={styles.modal} role="dialog" aria-modal="true" aria-labelledby={`${pickerId}-title`} onClick={(e) => e.stopPropagation()}>
         <div className={styles.header}>
           <div className={styles.headerText}>
             {step === 'choose' ? (
               <>
-                <h2 className={styles.title}>Export</h2>
+                <h2 className={styles.title} id={`${pickerId}-title`}>Export</h2>
                 <p className={styles.subtitle}>Was möchtest du exportieren?</p>
               </>
             ) : (
               <>
-                <h2 className={styles.title}>Diäten Export</h2>
+                <h2 className={styles.title} id={`${pickerId}-title`}>Diäten Export</h2>
                 <p className={styles.subtitle}>Abrechnungszeitraum auswählen</p>
               </>
             )}
@@ -91,64 +88,33 @@ export const ZeiterfassungExportModal: React.FC<ZeiterfassungExportModalProps> =
           </div>
         ) : (
           <div className={styles.diaetenStep}>
-            <button className={styles.backBtn} onClick={() => { setStep('choose'); setShowMonthDropdown(false); setShowYearDropdown(false); }}>
+            <button className={styles.backBtn} onClick={() => setStep('choose')}>
               <ArrowLeft size={16} weight="bold" />
               <span>Zurück</span>
             </button>
 
-            <div className={styles.pickerRow}>
-              {/* Month picker */}
-              <div className={styles.pickerField}>
-                <label className={styles.pickerLabel}>Monat</label>
-                <button
-                  className={styles.pickerSelect}
-                  onClick={() => { setShowMonthDropdown(!showMonthDropdown); setShowYearDropdown(false); }}
-                >
-                  <span>{MONTHS[selectedMonth]}</span>
-                  <CaretDown size={14} weight="bold" />
-                </button>
-                {showMonthDropdown && (
-                  <div className={styles.pickerDropdown}>
-                    {MONTHS.map((m, i) => (
-                      <button
-                        key={i}
-                        className={`${styles.pickerOption} ${i === selectedMonth ? styles.pickerOptionActive : ''}`}
-                        onClick={() => { setSelectedMonth(i); setShowMonthDropdown(false); }}
-                      >
-                        {m}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              {/* Year picker */}
-              <div className={styles.pickerField}>
-                <label className={styles.pickerLabel}>Jahr</label>
-                <button
-                  className={styles.pickerSelect}
-                  onClick={() => { setShowYearDropdown(!showYearDropdown); setShowMonthDropdown(false); }}
-                >
-                  <span>{selectedYear}</span>
-                  <CaretDown size={14} weight="bold" />
-                </button>
-                {showYearDropdown && (
-                  <div className={styles.pickerDropdown}>
-                    {years.map(y => (
-                      <button
-                        key={y}
-                        className={`${styles.pickerOption} ${y === selectedYear ? styles.pickerOptionActive : ''}`}
-                        onClick={() => { setSelectedYear(y); setShowYearDropdown(false); }}
-                      >
-                        {y}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
+            <div className={styles.yearField}>
+              <label className={styles.pickerLabel} htmlFor={`${pickerId}-year`}>Jahr</label>
+              <select id={`${pickerId}-year`} className={styles.yearSelect} value={selectedYear}
+                onChange={(event) => setSelectedYear(Number(event.target.value))}>
+                {years.map(year => <option key={year} value={year}>{year}</option>)}
+              </select>
             </div>
 
-            <div className={styles.pickerPreview}>
+            <fieldset className={styles.monthField}>
+              <legend className={styles.pickerLabel}>Monat</legend>
+              <div className={styles.monthGrid}>
+                {MONTHS.map((month, index) => (
+                  <label key={month} className={styles.monthChoice}>
+                    <input type="radio" name={`${pickerId}-month`} checked={selectedMonth === index}
+                      onChange={() => setSelectedMonth(index)} />
+                    <span>{month}</span>
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+
+            <div className={styles.pickerPreview} aria-live="polite">
               {MONTHS[selectedMonth]} {selectedYear}
             </div>
 
