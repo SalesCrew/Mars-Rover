@@ -1230,6 +1230,24 @@ export const zeiterfassungApi = {
     return response.json();
   },
 
+  // Admin only: undo today's day end so the GL can continue the day.
+  async reopenDay(glId: string, date: string, updatedAt: string): Promise<{
+    day_start_time: string | null; day_end_time: string | null; skipped_first_fahrzeit?: boolean;
+    vehicle_usage?: string; vehicle_start_time?: string | null; km_stand_start?: number | null;
+    km_stand_end?: number | null; status: string; updated_at: string;
+  }> {
+    const response = await fetch(`${FRAGEBOGEN_API}/day-tracking/reopen`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ gebietsleiter_id: glId, date, updated_at: updatedAt })
+    });
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}));
+      throw new Error(error.error || 'Der Tag konnte nicht wieder geöffnet werden.');
+    }
+    return response.json();
+  },
+
   async deleteEntry(id: string): Promise<void> {
     const response = await fetch(`${FRAGEBOGEN_API}/zeiterfassung/${id}`, {
       method: 'DELETE'

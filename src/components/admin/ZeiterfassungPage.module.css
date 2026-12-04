@@ -721,6 +721,7 @@
 /* GL Detail Header */
 .glDetailHeader {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 16px;
   margin-bottom: 24px;
@@ -754,6 +755,64 @@
   font-weight: 600;
   color: #1E293B;
   margin: 0;
+}
+
+/* Admin-only: undo a day the GL ended by mistake. Same look as the back button. */
+.reopenDayButton {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  color: #64748B;
+  background: white;
+  border: 1px solid #E2E8F0;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.reopenDayButton:hover {
+  background: #F8FAFC;
+  border-color: #3B82F6;
+  color: #3B82F6;
+}
+
+.reopenDayAction {
+  color: #3B82F6;
+  font-weight: 600;
+}
+
+.reopenDayError {
+  font-size: 13px;
+  color: #DC2626;
+  margin: -8px 0 16px;
+  line-height: 1.5;
+}
+
+.reopenConfirmButton {
+  padding: 9px 18px;
+  background: linear-gradient(135deg, #3B82F6, #2563EB);
+  border: none;
+  border-radius: 10px;
+  color: white;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.reopenConfirmButton:hover {
+  box-shadow: 0 4px 12px rgba(59, 130, 246, 0.35);
+}
+
+.reopenConfirmButton:disabled,
+.deleteConfirmCancel:disabled {
+  opacity: 0.6;
+  cursor: default;
 }
 
 /* Stats Grid - 2 rows x 3 columns */

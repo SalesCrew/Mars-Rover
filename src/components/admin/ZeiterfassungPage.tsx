@@ -2,7 +2,7 @@ import { carTravelStart } from '../../utils/dayVehicleDisplay';
 import { useAdminAccess } from '../../contexts/AdminAccessContext';
 import React, { useState, useEffect, useMemo } from 'react';
 import ReactDOM from 'react-dom';
-import { CaretDown, CaretRight, CaretLeft, Storefront, Car, CalendarCheck, TrendUp, Receipt, User, MagnifyingGlass, Pause, Star, FirstAidKit, House, GraduationCap, Warehouse, Path, Bed, Check, X, Trash, Warning, NavigationArrow, Airplane, CheckCircle } from '@phosphor-icons/react';
+import { ArrowCounterClockwise, CaretDown, CaretRight, CaretLeft, Storefront, Car, CalendarCheck, TrendUp, Receipt, User, MagnifyingGlass, Pause, Star, FirstAidKit, House, GraduationCap, Warehouse, Path, Bed, Check, X, Trash, Warning, NavigationArrow, Airplane, CheckCircle } from '@phosphor-icons/react';
 import XLSX from 'xlsx-js-style';
 import fragebogenService from '../../services/fragebogenService';
 import styles from './ZeiterfassungPage.module.css';
@@ -279,7 +279,7 @@ export const ZeiterfassungPage: React.FC<ZeiterfassungPageProps> = ({ viewMode }
   const [loading, setLoading] = useState(true);
   const [expandedGLs, setExpandedGLs] = useState<Set<string>>(new Set());
   const [detailedEntries, setDetailedEntries] = useState<Record<string, ZeiterfassungEntry[]>>({});
-  const [dayTrackingData, setDayTrackingData] = useState<Record<string, { day_start_time: string | null; day_end_time: string | null; skipped_first_fahrzeit: boolean; vehicle_usage?: string; vehicle_start_time?: string | null; km_stand_start?: number | null; km_stand_end?: number | null }>>({});
+  const [dayTrackingData, setDayTrackingData] = useState<Record<string, { day_start_time: string | null; day_end_time: string | null; skipped_first_fahrzeit: boolean; vehicle_usage?: string; vehicle_start_time?: string | null; km_stand_start?: number | null; km_stand_end?: number | null; status?: string; updated_at?: string }>>({});
 
   // Compute per-GL cumulative KM driven and Privatnutzung from dayTrackingData
   const kmStatsPerGL = useMemo(() => {
@@ -334,6 +334,8 @@ export const ZeiterfassungPage: React.FC<ZeiterfassungPageProps> = ({ viewMode }
   const [editingTimeId, setEditingTimeId] = useState<string | null>(null);
   const [editTimeData, setEditTimeData] = useState<{ von: string; bis: string }>({ von: '', bis: '' });
   const [confirmDeleteTime, setConfirmDeleteTime] = useState<{ id: string; type: 'market' | 'zusatz'; label: string } | null>(null);
+  const [confirmReopenDay, setConfirmReopenDay] = useState<{ glId: string; glName: string; date: string; endTime: string; updatedAt: string } | null>(null);
+  const [reopenError, setReopenError] = useState<string | null>(null);
   const [savingEdit, setSavingEdit] = useState(false);
 
   // Stichprobe state
@@ -445,7 +447,7 @@ export const ZeiterfassungPage: React.FC<ZeiterfassungPageProps> = ({ viewMode }
       setZusatzEntries(zusatzData);
       
       if (dayTrackingAll && dayTrackingAll.length > 0) {
-        const dtMap: Record<string, { day_start_time: string | null; day_end_time: string | null; skipped_first_fahrzeit: boolean; vehicle_usage?: string; vehicle_start_time?: string | null; km_stand_start?: number | null; km_stand_end?: number | null }> = {};
+        const dtMap: Record<string, { day_start_time: string | null; day_end_time: string | null; skipped_first_fahrzeit: boolean; vehicle_usage?: string; vehicle_start_time?: string | null; km_stand_start?: number | null; km_stand_end?: number | null; status?: string; updated_at?: string }> = {};
         dayTrackingAll.forEach((dt: any) => {
           const val = {
             day_start_time: dt.day_start_time || null,
@@ -454,7 +456,9 @@ export const ZeiterfassungPage: React.FC<ZeiterfassungPageProps> = ({ viewMode }
             vehicle_usage: dt.vehicle_usage,
             vehicle_start_time: dt.vehicle_start_time,
             km_stand_start: dt.km_stand_start ?? null,
-            km_stand_end: dt.km_stand_end ?? null
+            km_stand_end: dt.km_stand_end ?? null,
+            status: dt.status,
+            updated_at: dt.updated_at
           };
           dtMap[`${dt.tracking_date}-${dt.gebietsleiter_id}`] = val;
           dtMap[`${dt.gebietsleiter_id}-${dt.tracking_date}`] = val;
@@ -535,6 +539,36 @@ export const ZeiterfassungPage: React.FC<ZeiterfassungPageProps> = ({ viewMode }
       await loadData();
     } catch (error) {
       console.error('Error deleting entry:', error);
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
+  // Admin-only undo of a day the GL ended by mistake (today only, checked again by the server).
+  const handleReopenDay = async () => {
+    if (!confirmReopenDay || savingEdit) return;
+    setSavingEdit(true);
+    setReopenError(null);
+    try {
+      const { glId, date, updatedAt } = confirmReopenDay;
+      const day = await fragebogenService.zeiterfassung.reopenDay(glId, date, updatedAt);
+      const val = {
+        day_start_time: day.day_start_time || null,
+        day_end_time: day.day_end_time || null,
+        skipped_first_fahrzeit: day.skipped_first_fahrzeit || false,
+        vehicle_usage: day.vehicle_usage,
+        vehicle_start_time: day.vehicle_start_time,
+        km_stand_start: day.km_stand_start ?? null,
+        km_stand_end: day.km_stand_end ?? null,
+        status: day.status,
+        updated_at: day.updated_at
+      };
+      // loadData keeps already loaded day values, so store the reopened state first.
+      setDayTrackingData(prev => ({ ...prev, [`${date}-${glId}`]: val, [`${glId}-${date}`]: val }));
+      setConfirmReopenDay(null);
+      await loadData();
+    } catch (error) {
+      setReopenError(error instanceof Error && error.message ? error.message : 'Der Tag konnte nicht wieder geöffnet werden.');
     } finally {
       setSavingEdit(false);
     }
@@ -823,7 +857,7 @@ export const ZeiterfassungPage: React.FC<ZeiterfassungPageProps> = ({ viewMode }
   const buildTimelineExportRows = (
     marketEntries: ZeiterfassungEntry[],
     glZusatz: ZusatzZeiterfassungEntry[],
-    dayTrack: { day_start_time: string | null; day_end_time: string | null; skipped_first_fahrzeit: boolean; vehicle_usage?: string; vehicle_start_time?: string | null; km_stand_start?: number | null; km_stand_end?: number | null } | null,
+    dayTrack: { day_start_time: string | null; day_end_time: string | null; skipped_first_fahrzeit: boolean; vehicle_usage?: string; vehicle_start_time?: string | null; km_stand_start?: number | null; km_stand_end?: number | null; status?: string; updated_at?: string } | null,
     dateStr: string,
     glName?: string
   ): string[][] => {
@@ -2278,6 +2312,27 @@ export const ZeiterfassungPage: React.FC<ZeiterfassungPageProps> = ({ viewMode }
               <span>Zurück</span>
             </button>
             <h2 className={styles.glDetailName}>{selectedGL.glName}</h2>
+            {(() => {
+              const todayDate = toViennaDate(new Date().toISOString());
+              const todayDay = dayTrackingData[`${selectedGL.glId}-${todayDate}`];
+              if (!canWrite || !todayDay?.day_end_time || !todayDay.updated_at || !['completed', 'force_closed'].includes(todayDay.status || '')) return null;
+              const endTime = todayDay.day_end_time.slice(0, 5);
+              const updatedAt = todayDay.updated_at;
+              return (
+                <button
+                  type="button"
+                  className={styles.reopenDayButton}
+                  onClick={() => {
+                    setReopenError(null);
+                    setConfirmReopenDay({ glId: selectedGL.glId, glName: selectedGL.glName, date: todayDate, endTime, updatedAt });
+                  }}
+                >
+                  <ArrowCounterClockwise size={15} weight="bold" />
+                  <span>Heute beendet {endTime}</span>
+                  <span className={styles.reopenDayAction}>Tag wieder öffnen</span>
+                </button>
+              );
+            })()}
           </div>
 
           {/* Stats Bento Grid */}
@@ -2801,6 +2856,25 @@ export const ZeiterfassungPage: React.FC<ZeiterfassungPageProps> = ({ viewMode }
               <div className={styles.deleteConfirmActions}>
                 <button className={styles.deleteConfirmCancel} onClick={() => setConfirmDeleteTime(null)}>Abbrechen</button>
                 <button className={styles.deleteConfirmDelete} onClick={handleDeleteTimeEntry} disabled={savingEdit}>Löschen</button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
+        {confirmReopenDay && ReactDOM.createPortal(
+          <div className={styles.deleteConfirmOverlay} onClick={() => !savingEdit && setConfirmReopenDay(null)}>
+            <div className={styles.deleteConfirmModal} role="dialog" aria-modal="true" aria-labelledby="reopen-day-title" onClick={(e) => e.stopPropagation()}>
+              <div className={styles.deleteConfirmTitle} id="reopen-day-title">
+                <ArrowCounterClockwise size={18} weight="bold" style={{ color: '#3B82F6', marginRight: '8px', verticalAlign: 'middle' }} />
+                Tag wieder öffnen?
+              </div>
+              <div className={styles.deleteConfirmText}>
+                Das Tagesende von {confirmReopenDay.glName} heute um {confirmReopenDay.endTime} wird aufgehoben. Tagesbeginn und Einträge bleiben unverändert. Danach kann der Tag in der App fortgesetzt und später neu beendet werden. Ist die App schon offen, einmal neu laden.
+              </div>
+              {reopenError && <div className={styles.reopenDayError} role="alert">{reopenError}</div>}
+              <div className={styles.deleteConfirmActions}>
+                <button className={styles.deleteConfirmCancel} onClick={() => setConfirmReopenDay(null)} disabled={savingEdit}>Abbrechen</button>
+                <button className={styles.reopenConfirmButton} onClick={handleReopenDay} disabled={savingEdit}>{savingEdit ? 'Wird geöffnet…' : 'Wieder öffnen'}</button>
               </div>
             </div>
           </div>,
