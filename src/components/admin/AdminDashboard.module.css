@@ -1323,3 +1323,15 @@
 .notesInput::placeholder {
   color: #9CA3AF;
 }
+/* Jahresabschluss */
+.archiveSubtitle {
+  margin: 8px 0 16px;
+  font-size: 16px;
+  font-weight: 600;
+  color: #1E293B;
+}
+
+.archiveSubtitle + .averagesGrid,
+.archiveSubtitle + .wavesGrid {
+  margin-bottom: 28px;
+}

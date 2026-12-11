@@ -1,0 +1,256 @@
+.list {
+  margin-top: 40px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.listTitle {
+  margin: 0 0 4px;
+  font-size: 15px;
+  font-weight: 600;
+  color: #64748B;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+.archiveYear {
+  background: #FFFFFF;
+  border: 1px solid #E2E8F0;
+  border-radius: 14px;
+  overflow: hidden;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.archiveYear:hover,
+.archiveYear.open {
+  border-color: #CBD5E1;
+  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.05);
+}
+
+.header {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 16px 20px;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+}
+
+.header:focus-visible {
+  outline: 2px solid #3B82F6;
+  outline-offset: -2px;
+  border-radius: 14px;
+}
+
+.icon {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  color: #475569;
+  background: linear-gradient(135deg, #F1F5F9, #E2E8F0);
+}
+
+.open .icon {
+  color: #1D4ED8;
+  background: linear-gradient(135deg, #EFF6FF, #DBEAFE);
+}
+
+.titles {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.title {
+  font-size: 16px;
+  font-weight: 700;
+  color: #0F172A;
+}
+
+.subtitle {
+  font-size: 13px;
+  color: #64748B;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.status {
+  flex: none;
+  font-size: 12px;
+  font-weight: 500;
+  color: #64748B;
+}
+
+.caret {
+  flex: none;
+  color: #64748B;
+  transition: transform 0.25s ease;
+}
+
+.open .caret {
+  transform: rotate(180deg);
+}
+
+.body {
+  border-top: 1px solid #EEF2F7;
+  padding: 20px;
+  background: #FBFCFE;
+}
+
+.loading {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.progress {
+  position: relative;
+  height: 3px;
+  border-radius: 999px;
+  background: #E2E8F0;
+  overflow: hidden;
+}
+
+.progress span {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 35%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #60A5FA, #3B82F6);
+  animation: archiveProgress 1.1s ease-in-out infinite;
+}
+
+.loadingText {
+  margin: 0;
+  font-size: 13px;
+  color: #475569;
+}
+
+.skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.skeletonRow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: #FFFFFF;
+  border: 1px solid #EEF2F7;
+  opacity: 0;
+  animation: archiveFadeIn 0.35s ease forwards;
+}
+
+.skeletonDot {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+}
+
+.skeletonLines {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.skeletonLines span {
+  height: 10px;
+  border-radius: 6px;
+}
+
+.skeletonLines span:first-child {
+  width: 45%;
+}
+
+.skeletonLines span:last-child {
+  width: 70%;
+}
+
+.skeletonDot,
+.skeletonLines span {
+  background: linear-gradient(90deg, #EEF2F7 0%, #F8FAFC 50%, #EEF2F7 100%);
+  background-size: 200% 100%;
+  animation: archiveShimmer 1.4s ease-in-out infinite;
+}
+
+.error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: #FEF2F2;
+  color: #991B1B;
+  font-size: 13px;
+}
+
+.error button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 1px solid #FCA5A5;
+  background: #FFFFFF;
+  color: #991B1B;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.content {
+  animation: archiveFadeIn 0.3s ease both;
+}
+
+@keyframes archiveProgress {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(300%); }
+}
+
+@keyframes archiveShimmer {
+  0% { background-position: 100% 0; }
+  100% { background-position: -100% 0; }
+}
+
+@keyframes archiveFadeIn {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .progress span,
+  .skeletonDot,
+  .skeletonLines span,
+  .skeletonRow,
+  .content {
+    animation: none;
+    opacity: 1;
+  }
+  .caret {
+    transition: none;
+  }
+}
+
+@media (max-width: 640px) {
+  .status {
+    display: none;
+  }
+}

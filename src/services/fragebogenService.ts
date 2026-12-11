@@ -1174,11 +1174,14 @@ export const zeiterfassungApi = {
     start_date?: string;
     end_date?: string;
     gl_id?: string;
+    /** Jahresabschluss: id of one closed year to load instead of current data. */
+    archive?: string;
   }): Promise<any[]> {
     const params = new URLSearchParams();
     if (options?.start_date) params.append('start_date', options.start_date);
     if (options?.end_date) params.append('end_date', options.end_date);
     if (options?.gl_id) params.append('gl_id', options.gl_id);
+    if (options?.archive) params.append('archive', options.archive);
     
     const response = await fetch(`${FRAGEBOGEN_API}/zeiterfassung/admin?${params}`);
     if (!response.ok) throw new Error('Failed to fetch zeiterfassung');

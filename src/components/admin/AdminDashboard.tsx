@@ -7,6 +7,8 @@ import { DashboardFilters } from './DashboardFilters';
 import { WaveProgressDetailModal } from './WaveProgressDetailModal';
 import { API_BASE_URL } from '../../config/database';
 import styles from './AdminDashboard.module.css';
+import { ArchiveYearList, ArchiveYearSection } from './ArchiveYearSection';
+import { fetchArchived, useDataArchives } from '../../services/dataArchiveService';
 
 interface Activity {
   id: string;
@@ -74,6 +76,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onEditWave }) =>
 
   // Activity states
   const [activities, setActivities] = useState<Activity[]>([]);
+  const archives = useDataArchives();
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
   const [editingActivity, setEditingActivity] = useState<Activity | null>(null);
   const [editForm, setEditForm] = useState<{
@@ -586,6 +589,45 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onEditWave }) =>
         </div>
       </div>
     </div>
+
+      {/* Jahresabschluss: closed years look like this dashboard, loaded on demand */}
+      {archives.length > 0 && (
+        <ArchiveYearList>
+          {archives.map(archive => (
+            <ArchiveYearSection<{ chains: ChainAverage[]; waves: WaveProgress[] }>
+              key={archive.id}
+              archive={archive}
+              summary={archive.summary?.wellen != null ? `${archive.summary.wellen} Wellen` : undefined}
+              load={async () => {
+                const [chains, waves] = await Promise.all([
+                  fetchArchived<ChainAverage[]>(`${API_BASE_URL}/wellen/dashboard/chain-averages`, archive.id),
+                  fetchArchived<WaveProgress[]>(`${API_BASE_URL}/wellen/dashboard/waves`, archive.id),
+                ]);
+                return { chains, waves };
+              }}
+            >
+              {({ chains, waves }) => (
+                <>
+                  <h3 className={styles.archiveSubtitle}>Ketten-Durchschnitte {archive.label}</h3>
+                  <div className={styles.averagesGrid}>
+                    {chains.map(chain => <ChainAverageCard key={chain.chainName} data={chain} />)}
+                  </div>
+                  <h3 className={styles.archiveSubtitle}>Wellen {archive.label}</h3>
+                  {waves.length === 0 ? (
+                    <div className={styles.emptyState}>Keine Wellen in diesem Archiv</div>
+                  ) : (
+                    <div className={styles.wavesGrid}>
+                      {waves.map(wave => (
+                        <WaveProgressCard key={wave.id} wave={wave} isFinished onClick={() => setSelectedWave(wave)} />
+                      ))}
+                    </div>
+                  )}
+                </>
+              )}
+            </ArchiveYearSection>
+          ))}
+        </ArchiveYearList>
+      )}
 
     </div>
 

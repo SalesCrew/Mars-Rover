@@ -60,9 +60,11 @@ class NaraIncentiveService {
     }
   }
 
-  async getAllSubmissions(glId?: string): Promise<NaraIncentiveSubmission[]> {
+  async getAllSubmissions(glId?: string, archiveId?: string): Promise<NaraIncentiveSubmission[]> {
     const params = new URLSearchParams();
     if (glId) params.append('glId', glId);
+    // Jahresabschluss: closed years are only returned when one is requested.
+    if (archiveId) params.append('archive', archiveId);
 
     const url = params.toString() ? `${this.baseUrl}?${params}` : this.baseUrl;
     const response = await fetch(url);

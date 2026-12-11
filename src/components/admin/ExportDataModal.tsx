@@ -5,6 +5,7 @@ import { ClipLoader } from 'react-spinners';
 import { exportService, type ExportConfig, type WelleSummary } from '../../services/exportService';
 import { CustomDatePicker } from './CustomDatePicker';
 import styles from './ExportDataModal.module.css';
+import { useDataArchives } from '../../services/dataArchiveService';
 
 interface ExportDataModalProps {
   isOpen: boolean;
@@ -45,6 +46,10 @@ export const ExportDataModal: React.FC<ExportDataModalProps> = ({
   const [isExporting, setIsExporting] = useState(false);
   const [exportSuccess, setExportSuccess] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Jahresabschluss: '' = current data (closed years left out), else one closed year.
+  const archives = useDataArchives();
+  const [archiveId, setArchiveId] = useState('');
+  const selectedArchive = archives.find(a => a.id === archiveId);
 
   const datasets = exportService.getDatasets().filter(dataset => canWrite || (dataset.id === 'wellen_submissions' ? canExport('dashboard') || canExport('vorbesteller') : dataset.id === 'vorverkauf_entries' ? canExport('dashboard') || canExport('vorverkauf') || canExport('produktersatz') : dataset.id === 'gebietsleiter' ? canExport('gebietsleiter') : canExport('markets')));
 
@@ -58,9 +63,16 @@ export const ExportDataModal: React.FC<ExportDataModalProps> = ({
     }
   }, [isOpen]);
 
-  const loadWellen = async () => {
-    const wellen = await exportService.getWellen();
+  const loadWellen = async (archive = archiveId) => {
+    const wellen = await exportService.getWellen(archive || undefined);
     setAvailableWellen(wellen.filter(w => !w.foto_only));
+  };
+
+  const chooseArchive = (id: string) => {
+    setArchiveId(id);
+    setSelectedWelleId(null);
+    setAvailableWellen([]);
+    void loadWellen(id);
   };
 
   const loadStats = async () => {
@@ -193,7 +205,8 @@ export const ExportDataModal: React.FC<ExportDataModalProps> = ({
         columns: selectedColumns,
         filters: {
           dateRange: dateRange.start && dateRange.end ? dateRange : undefined,
-          glIds: selectedGLs.length > 0 ? selectedGLs : undefined
+          glIds: selectedGLs.length > 0 ? selectedGLs : undefined,
+          archiveId: archiveId || undefined
         },
         options: {
           expandPaletteProducts,
@@ -280,6 +293,39 @@ export const ExportDataModal: React.FC<ExportDataModalProps> = ({
               ))}
             </div>
           </div>
+
+          {/* Jahresabschluss: which data the export covers */}
+          {archives.length > 0 && selectedDatasets.some(id => id === 'wellen_submissions' || id === 'vorverkauf_entries' || id === 'gebietsleiter') && (
+            <div className={styles.section}>
+              <h3 className={styles.sectionTitle}>Datenbestand</h3>
+              <div className={styles.modeToggle} role="group" aria-label="Datenbestand">
+                <button
+                  type="button"
+                  className={`${styles.modeButton} ${!archiveId ? styles.modeButtonActive : ''}`}
+                  aria-pressed={!archiveId}
+                  onClick={() => chooseArchive('')}
+                >
+                  Aktuelle Daten
+                </button>
+                {archives.map(a => (
+                  <button
+                    type="button"
+                    key={a.id}
+                    className={`${styles.modeButton} ${archiveId === a.id ? styles.modeButtonActive : ''}`}
+                    aria-pressed={archiveId === a.id}
+                    onClick={() => chooseArchive(a.id)}
+                  >
+                    Archiv {a.label}
+                  </button>
+                ))}
+              </div>
+              <p className={styles.archiveHint}>
+                {selectedArchive
+                  ? `Exportiert nur die Daten aus dem abgeschlossenen Jahr ${selectedArchive.label}.`
+                  : 'Abgeschlossene Jahre sind nicht enthalten. Ein gewählter Zeitraum wird immer vollständig exportiert.'}
+              </p>
+            </div>
+          )}
 
           {/* Single Wave Toggle */}
           {selectedDatasets.includes('wellen_submissions') && (

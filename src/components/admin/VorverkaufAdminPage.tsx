@@ -2,18 +2,26 @@ import React, { useState, useEffect } from 'react';
 import { Calendar, TrendUp, Storefront, User, Tag, Package, CaretDown, CaretUp } from '@phosphor-icons/react';
 import styles from './VorverkaufAdminPage.module.css';
 import { vorverkaufService, type VorverkaufEntry } from '../../services/vorverkaufService';
+import { ArchiveYearList, ArchiveYearSection } from './ArchiveYearSection';
+import { useDataArchives, type DataArchive } from '../../services/dataArchiveService';
+
+const withoutProdukttausch = (list: VorverkaufEntry[]) => list.filter(e => (e.reason as string) !== 'Produkttausch');
 
 // Props now simplified - no wave creation needed
 interface VorverkaufAdminPageProps {
   isCreateWelleModalOpen?: boolean;
   onCloseCreateWelleModal?: () => void;
   onOpenCreateWelleModal?: () => void;
+  /** Jahresabschluss: renders one closed year with the same UI. */
+  archive?: DataArchive;
+  initialEntries?: VorverkaufEntry[];
 }
 
-export const VorverkaufAdminPage: React.FC<VorverkaufAdminPageProps> = () => {
+export const VorverkaufAdminPage: React.FC<VorverkaufAdminPageProps> = ({ archive, initialEntries }) => {
+  const archives = useDataArchives();
   // State for entries list
-  const [entries, setEntries] = useState<VorverkaufEntry[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
+  const [entries, setEntries] = useState<VorverkaufEntry[]>(() => withoutProdukttausch(initialEntries ?? []));
+  const [isLoading, setIsLoading] = useState(!initialEntries);
   
   // Expanded entry state
   const [expandedEntryId, setExpandedEntryId] = useState<string | null>(null);
@@ -22,8 +30,8 @@ export const VorverkaufAdminPage: React.FC<VorverkaufAdminPageProps> = () => {
   const loadEntries = async () => {
     try {
       setIsLoading(true);
-      const allEntries = await vorverkaufService.getAllEntries();
-      setEntries(allEntries.filter(e => (e.reason as string) !== 'Produkttausch'));
+      const allEntries = await vorverkaufService.getAllEntries(undefined, undefined, archive?.id);
+      setEntries(withoutProdukttausch(allEntries));
     } catch (error) {
       console.error('Error loading vorverkauf entries:', error);
     } finally {
@@ -32,7 +40,8 @@ export const VorverkaufAdminPage: React.FC<VorverkaufAdminPageProps> = () => {
   };
 
   useEffect(() => {
-    loadEntries();
+    // An archive row hands over the year it already loaded.
+    if (!initialEntries) loadEntries();
   }, []);
 
   // Format date for entries
@@ -67,9 +76,12 @@ export const VorverkaufAdminPage: React.FC<VorverkaufAdminPageProps> = () => {
   }
 
   return (
-    <div className={styles.vorverkaufPage}>
+    <div className={`${styles.vorverkaufPage} ${archive ? styles.vorverkaufPageArchived : ''}`}>
       {/* Empty State */}
-      {entries.length === 0 && (
+      {entries.length === 0 && archive && (
+        <p className={styles.archiveEmpty}>Keine Vorverkauf-Einträge in diesem Archiv.</p>
+      )}
+      {entries.length === 0 && !archive && (
         <div className={styles.emptyPageState}>
           <TrendUp size={64} weight="regular" />
           <h3>Keine Vorverkauf-Einträge vorhanden</h3>
@@ -80,7 +92,7 @@ export const VorverkaufAdminPage: React.FC<VorverkaufAdminPageProps> = () => {
       {/* Entries Section */}
       {entries.length > 0 && (
         <div className={styles.submissionsSection}>
-          <h2 className={styles.sectionTitle}>Vorverkauf Einträge</h2>
+          {!archive && <h2 className={styles.sectionTitle}>Vorverkauf Einträge</h2>}
           
           {/* Quick Stats */}
           <div className={styles.submissionStats}>
@@ -187,6 +199,20 @@ export const VorverkaufAdminPage: React.FC<VorverkaufAdminPageProps> = () => {
             ))}
           </div>
         </div>
+      )}
+
+      {!archive && archives.length > 0 && (
+        <ArchiveYearList>
+          {archives.map(a => (
+            <ArchiveYearSection<VorverkaufEntry[]>
+              key={a.id}
+              archive={a}
+              load={() => vorverkaufService.getAllEntries(undefined, undefined, a.id)}
+            >
+              {data => <VorverkaufAdminPage archive={a} initialEntries={data} />}
+            </ArchiveYearSection>
+          ))}
+        </ArchiveYearList>
       )}
     </div>
   );

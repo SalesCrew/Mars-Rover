@@ -1262,3 +1262,22 @@
   color: #3B82F6;
   flex-shrink: 0;
 }
+
+/* Jahresabschluss */
+.archiveToolbar {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 12px;
+}
+
+.archiveExportButton {
+  padding: 8px 14px;
+  border-radius: 10px;
+  border: 1px solid #CBD5E1;
+  background: #FFFFFF;
+  color: #1E40AF;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}

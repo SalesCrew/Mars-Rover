@@ -14,6 +14,8 @@ import { getAllProducts, type Product } from '../../data/productsData';
 import { API_BASE_URL } from '../../config/database';
 import { productMatchesSearch } from '../../utils/productArticle';
 import { createWelleCopy } from '../../utils/welleCopy';
+import { ArchiveYearList, ArchiveYearSection } from './ArchiveYearSection';
+import { fetchArchived, useDataArchives } from '../../services/dataArchiveService';
 
 // Presentation only: calculations and submitted catalog prices keep full precision.
 const priceInputFormat = new Intl.NumberFormat('en-US', {
@@ -173,6 +175,25 @@ export const VorbestellerPage: React.FC<VorbestellerPageProps> = ({
   const { canWrite } = useAdminAccess();
   // State for wellen list
   const [wellenList, setWellenList] = useState<Welle[]>([]);
+  // Jahresabschluss: closed years load per year on demand.
+  const archives = useDataArchives();
+  const [archivedWaves, setArchivedWaves] = useState<Record<string, Welle[]>>({});
+  const [archiveReloadKey, setArchiveReloadKey] = useState(0);
+  const [loadingPickerArchives, setLoadingPickerArchives] = useState(false);
+  const loadArchivedWaves = (archiveId: string) => fetchArchived<Welle[]>(`${API_BASE_URL}/wellen`, archiveId);
+  const archivedWaveList = Object.values(archivedWaves).flat();
+  const unloadedArchives = archives.filter(archive => !archivedWaves[archive.id]);
+  const includeArchivesInPicker = async () => {
+    setLoadingPickerArchives(true);
+    try {
+      const loaded = await Promise.all(unloadedArchives.map(async archive => [archive.id, await loadArchivedWaves(archive.id)] as const));
+      setArchivedWaves(prev => ({ ...prev, ...Object.fromEntries(loaded) }));
+    } catch (error) {
+      alert(error instanceof Error ? error.message : 'Archiv konnte nicht geladen werden.');
+    } finally {
+      setLoadingPickerArchives(false);
+    }
+  };
   const [_isLoadingWellen, setIsLoadingWellen] = useState(true);
   void _isLoadingWellen; // Reserved for loading state display
 
@@ -1070,17 +1091,17 @@ export const VorbestellerPage: React.FC<VorbestellerPageProps> = ({
 
   // Get all past displays/kartonware from past wellen
   const getAllPastDisplays = (): WelleDisplayItem[] => {
-    const pastWellen = wellenList.filter(w => w.status === 'past' || w.status === 'active');
+    const pastWellen = [...wellenList.filter(w => w.status === 'past' || w.status === 'active'), ...archivedWaveList];
     return pastWellen.flatMap(w => w.displays || []);
   };
 
   const getAllPastKartonware = (): WelleKartonwareItem[] => {
-    const pastWellen = wellenList.filter(w => w.status === 'past' || w.status === 'active');
+    const pastWellen = [...wellenList.filter(w => w.status === 'past' || w.status === 'active'), ...archivedWaveList];
     return pastWellen.flatMap(w => w.kartonwareItems || []);
   };
 
   const getAllPastEinzelprodukte = (): WelleEinzelproduktItem[] => {
-    const pastWellen = wellenList.filter(w => w.status === 'past' || w.status === 'active');
+    const pastWellen = [...wellenList.filter(w => w.status === 'past' || w.status === 'active'), ...archivedWaveList];
     return pastWellen.flatMap(w => w.einzelproduktItems || []);
   };
 
@@ -1334,6 +1355,83 @@ export const VorbestellerPage: React.FC<VorbestellerPageProps> = ({
     return null;
   };
 
+  const renderPastWelleCard = (welle: Welle) => {
+    const statusConfig = getStatusConfig(welle.status);
+    return (
+      <div 
+        key={welle.id} 
+        className={`${styles.welleCard} ${styles.welleCardPast}`}
+        onClick={() => setSelectedWelle(welle)}
+        style={{ cursor: 'pointer' }}
+      >
+        <div className={styles.welleHeader}>
+          <div className={styles.welleStatus} style={{ 
+            backgroundColor: statusConfig.bgColor,
+            color: statusConfig.color 
+          }}>
+            {statusConfig.icon}
+            <span>{statusConfig.label}</span>
+          </div>
+          {welle.noLimitWelle && (
+            <div className={styles.noLimitBadge}>
+              <span>Gesamtliste</span>
+            </div>
+          )}
+          {renderWelleActions(welle)}
+        </div>
+
+        <div className={`${styles.welleImage} ${welle.image ? styles.hasImage : ''}`}>
+          {welle.image && <img src={welle.image} alt={welle.name} />}
+        </div>
+
+        <div className={styles.welleContent}>
+          <h3 className={styles.welleName}>{welle.name}</h3>
+          
+          <div className={styles.welleDateRange}>
+            <Calendar size={16} weight="regular" />
+            <span>{formatDateRange(welle.startDate, welle.endDate)}</span>
+          </div>
+
+          <div className={styles.welleTypes}>
+            {welle.types.includes('display') && (
+              <div className={styles.welleType}>
+                <CheckCircle size={16} weight="fill" />
+                <span>{welle.displayCount} Display{welle.displayCount !== 1 ? 's' : ''}</span>
+              </div>
+            )}
+            {welle.types.includes('kartonware') && (
+              <div className={styles.welleType}>
+                <Package size={16} weight="fill" />
+                <span>{welle.kartonwareCount} Kartonware</span>
+              </div>
+            )}
+            {welle.types.includes('palette') && (
+              <div className={styles.welleType}>
+                <Package size={16} weight="fill" />
+                <span>{welle.paletteCount || 0} Palette{(welle.paletteCount || 0) !== 1 ? 'n' : ''}</span>
+              </div>
+            )}
+            {welle.types.includes('schuette') && (
+              <div className={styles.welleType}>
+                <Package size={16} weight="fill" />
+                <span>{welle.schutteCount || 0} Schütte{(welle.schutteCount || 0) !== 1 ? 'n' : ''}</span>
+              </div>
+            )}
+          </div>
+
+          <div className={styles.welleKWDays}>
+            {(welle.kwDays || []).map((kw, idx) => (
+              <div key={idx} className={styles.kwDayItem}>
+                <span className={styles.kwLabel}>{kw.kw}:</span>
+                <span className={styles.kwDaysList}>{kw.days.join(', ')}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    );
+  };
+
   const activeWellen = wellenList.filter(w => w.status === 'active');
   const upcomingWellen = wellenList.filter(w => w.status === 'upcoming');
   const pastWellen = wellenList.filter(w => w.status === 'past');
@@ -1521,84 +1619,28 @@ export const VorbestellerPage: React.FC<VorbestellerPageProps> = ({
         <div className={styles.wellenSection}>
           <h2 className={styles.sectionTitle}>Vergangene Wellen</h2>
           <div className={styles.wellenGrid}>
-            {pastWellen.map(welle => {
-              const statusConfig = getStatusConfig(welle.status);
-              return (
-                <div 
-                  key={welle.id} 
-                  className={`${styles.welleCard} ${styles.welleCardPast}`}
-                  onClick={() => setSelectedWelle(welle)}
-                  style={{ cursor: 'pointer' }}
-                >
-                  <div className={styles.welleHeader}>
-                    <div className={styles.welleStatus} style={{ 
-                      backgroundColor: statusConfig.bgColor,
-                      color: statusConfig.color 
-                    }}>
-                      {statusConfig.icon}
-                      <span>{statusConfig.label}</span>
-                    </div>
-                    {welle.noLimitWelle && (
-                      <div className={styles.noLimitBadge}>
-                        <span>Gesamtliste</span>
-                      </div>
-                    )}
-                    {renderWelleActions(welle)}
-                  </div>
-
-                  <div className={`${styles.welleImage} ${welle.image ? styles.hasImage : ''}`}>
-                    {welle.image && <img src={welle.image} alt={welle.name} />}
-                  </div>
-
-                  <div className={styles.welleContent}>
-                    <h3 className={styles.welleName}>{welle.name}</h3>
-                    
-                    <div className={styles.welleDateRange}>
-                      <Calendar size={16} weight="regular" />
-                      <span>{formatDateRange(welle.startDate, welle.endDate)}</span>
-                    </div>
-
-                    <div className={styles.welleTypes}>
-                      {welle.types.includes('display') && (
-                        <div className={styles.welleType}>
-                          <CheckCircle size={16} weight="fill" />
-                          <span>{welle.displayCount} Display{welle.displayCount !== 1 ? 's' : ''}</span>
-                        </div>
-                      )}
-                      {welle.types.includes('kartonware') && (
-                        <div className={styles.welleType}>
-                          <Package size={16} weight="fill" />
-                          <span>{welle.kartonwareCount} Kartonware</span>
-                        </div>
-                      )}
-                      {welle.types.includes('palette') && (
-                        <div className={styles.welleType}>
-                          <Package size={16} weight="fill" />
-                          <span>{welle.paletteCount || 0} Palette{(welle.paletteCount || 0) !== 1 ? 'n' : ''}</span>
-                        </div>
-                      )}
-                      {welle.types.includes('schuette') && (
-                        <div className={styles.welleType}>
-                          <Package size={16} weight="fill" />
-                          <span>{welle.schutteCount || 0} Schütte{(welle.schutteCount || 0) !== 1 ? 'n' : ''}</span>
-                        </div>
-                      )}
-                    </div>
-
-                    <div className={styles.welleKWDays}>
-                      {(welle.kwDays || []).map((kw, idx) => (
-                        <div key={idx} className={styles.kwDayItem}>
-                          <span className={styles.kwLabel}>{kw.kw}:</span>
-                          <span className={styles.kwDaysList}>{kw.days.join(', ')}</span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
+            {pastWellen.map(renderPastWelleCard)}
           </div>
         </div>
+      )}
+
+      {/* Jahresabschluss: closed years, loaded per year on demand */}
+      {archives.length > 0 && (
+        <ArchiveYearList>
+          {archives.map(archive => (
+            <ArchiveYearSection<Welle[]>
+              key={`${archive.id}-${archiveReloadKey}`}
+              archive={archive}
+              summary={archive.summary?.wellen != null ? `${archive.summary.wellen} Wellen` : undefined}
+              load={() => loadArchivedWaves(archive.id)}
+              onLoaded={waves => setArchivedWaves(prev => ({ ...prev, [archive.id]: waves }))}
+            >
+              {waves => waves.length === 0
+                ? <p className={styles.archiveEmpty}>Keine Wellen in diesem Archiv.</p>
+                : <div className={styles.wellenGrid}>{waves.map(renderPastWelleCard)}</div>}
+            </ArchiveYearSection>
+          ))}
+        </ArchiveYearList>
       )}
 
       {/* Welle Detail Modal */}
@@ -1607,6 +1649,8 @@ export const VorbestellerPage: React.FC<VorbestellerPageProps> = ({
           welle={selectedWelle} 
           onClose={() => setSelectedWelle(null)}
           onDelete={async () => {
+            setArchivedWaves({});
+            setArchiveReloadKey(key => key + 1);
             try {
               const fetchedWellen = await wellenService.getAllWellen();
               setWellenList(fetchedWellen);
@@ -2979,6 +3023,14 @@ export const VorbestellerPage: React.FC<VorbestellerPageProps> = ({
             </div>
 
             <div className={styles.pastItemsContent}>
+              {unloadedArchives.length > 0 && (
+                <div className={styles.pastItemsArchiveHint}>
+                  <span>Artikel aus {unloadedArchives.map(a => `Archiv ${a.label}`).join(', ')} sind noch nicht geladen.</span>
+                  <button type="button" onClick={() => void includeArchivesInPicker()} disabled={loadingPickerArchives}>
+                    {loadingPickerArchives ? 'Wird geladen …' : 'Einbeziehen'}
+                  </button>
+                </div>
+              )}
               {pastItemType === 'einzelprodukt' && (
                 <div className={styles.pastItemsSearch}>
                   <MagnifyingGlass size={18} weight="bold" aria-hidden="true" />

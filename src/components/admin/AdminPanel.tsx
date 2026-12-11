@@ -1,4 +1,5 @@
-import { ADMIN_PAGES, type AdminPage } from '../../config/adminNavigation';
+import { ADMIN_ONLY_PAGES, ADMIN_PAGES, type AdminSidebarPage } from '../../config/adminNavigation';
+import { ArchivePage } from './ArchivePage';
 import { useAdminAccess, AdminWrite, AdminExport } from '../../contexts/AdminAccessContext';
 import React, { useState, useEffect, useRef } from 'react';
 import ReactDOM from 'react-dom';
@@ -43,11 +44,15 @@ interface AdminPanelProps {
 export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen = true }) => {
   const { canWrite, canView, canExport } = useAdminAccess();
   // Persist selected page to localStorage so it survives refresh
-  const [requestedPage, setSelectedPage] = useState<AdminPage>(() => {
+  const [requestedPage, setSelectedPage] = useState<AdminSidebarPage>(() => {
     const saved = localStorage.getItem('admin-selected-page');
-    return (saved as AdminPage) || 'dashboard';
+    return (saved as AdminSidebarPage) || 'dashboard';
   });
-  const menuItems = ADMIN_PAGES.filter(page => canView(page.key)).map(page => ({ id: page.key, label: page.label, icon: <page.icon size={20} weight="regular" /> }));
+  const menuItems: Array<{ id: AdminSidebarPage; label: string; icon: React.ReactNode }> = [
+    ...ADMIN_PAGES.filter(page => canView(page.key)),
+    // Jahresabschluss (Archiv) sits right below Produkte and is admin-only.
+    ...(canWrite ? ADMIN_ONLY_PAGES : []),
+  ].map(page => ({ id: page.key, label: page.label, icon: <page.icon size={20} weight="regular" /> }));
   const selectedPage = menuItems.some(page => page.id === requestedPage) ? requestedPage : menuItems[0]?.id;
   const [isExpanded, setIsExpanded] = useState(false);
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
@@ -197,7 +202,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen = true }) => {
 
   if (!isOpen) return null;
 
-  const handleMenuClick = (pageId: AdminPage) => {
+  const handleMenuClick = (pageId: AdminSidebarPage) => {
     setSelectedPage(pageId);
   };
 
@@ -646,6 +651,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen = true }) => {
           {selectedPage === 'zeiterfassung' && <ZeiterfassungPage viewMode={zeiterfassungViewMode} />}
           {selectedPage === 'fotos' && <FotosPage />}
           {selectedPage === 'produkte' && <ProductsPage />}
+          {selectedPage === 'archiv' && canWrite && <ArchivePage />}
         </div>
       </main>
 

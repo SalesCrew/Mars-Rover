@@ -7,6 +7,8 @@ import { MagnifyingGlass, User, Storefront, CaretDown, CaretUp, X, Calendar, Pac
 import { naraIncentiveService, type NaraIncentiveSubmission, type NaraIncentiveItem } from '../../services/naraIncentiveService';
 import { gebietsleiterService } from '../../services/gebietsleiterService';
 import styles from './NaraIncentivePage.module.css';
+import { ArchiveYearList, ArchiveYearSection } from './ArchiveYearSection';
+import { useDataArchives, type DataArchive } from '../../services/dataArchiveService';
 
 interface GL {
   id: string;
@@ -46,10 +48,17 @@ const getDateKey = (dateString: string) => {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Vienna' }).format(date);
 };
 
-export const NaraIncentivePage: React.FC = () => {
+interface NaraIncentivePageProps {
+  /** Jahresabschluss: renders one closed year with the same UI. */
+  archive?: DataArchive;
+  initialSubmissions?: NaraIncentiveSubmission[];
+}
+
+export const NaraIncentivePage: React.FC<NaraIncentivePageProps> = ({ archive, initialSubmissions }) => {
   const { canWrite, canExport } = useAdminAccess();
-  const [submissions, setSubmissions] = useState<NaraIncentiveSubmission[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
+  const archives = useDataArchives();
+  const [submissions, setSubmissions] = useState<NaraIncentiveSubmission[]>(initialSubmissions ?? []);
+  const [isLoading, setIsLoading] = useState(!initialSubmissions);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedGLId, setSelectedGLId] = useState<string | null>(null);
   const [availableGLs, setAvailableGLs] = useState<GL[]>([]);
@@ -74,11 +83,20 @@ export const NaraIncentivePage: React.FC = () => {
   }, []);
 
   useEffect(() => {
+    // An archive row hands over the year it already loaded.
+    // An archive row hands over the unfiltered year it already loaded.
+    // Idempotent, so StrictMode's second effect run does not reload it.
+    if (initialSubmissions && !selectedGLId) {
+      setSubmissions(initialSubmissions);
+      setIsLoading(false);
+      return;
+    }
     const loadSubmissions = async () => {
       setIsLoading(true);
       try {
         const data = await naraIncentiveService.getAllSubmissions(
-          selectedGLId || undefined
+          selectedGLId || undefined,
+          archive?.id
         );
         setSubmissions(data);
       } catch (error) {
@@ -241,18 +259,20 @@ export const NaraIncentivePage: React.FC = () => {
     const workbook = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(workbook, worksheet, 'NaRa Incentive');
     const today = new Date().toISOString().split('T')[0];
-    XLSX.writeFile(workbook, `NaRa_Incentive_${today}.xlsx`);
-  }, [groupedEntries, canExport]);
+    XLSX.writeFile(workbook, archive ? `NaRa_Incentive_Archiv_${archive.label}.xlsx` : `NaRa_Incentive_${today}.xlsx`);
+  }, [groupedEntries, canExport, archive]);
 
   useEffect(() => {
+    // The header export covers current data only; an archived year exports from its own row.
+    if (archive) return;
     if (canExport('nara-incentive')) window.addEventListener('nara-incentive:export', handleExport);
     return () => window.removeEventListener('nara-incentive:export', handleExport);
-  }, [handleExport, canExport]);
+  }, [handleExport, canExport, archive]);
 
   const selectedGL = availableGLs.find(gl => gl.id === selectedGLId);
 
   return (
-    <div className={styles.page}>
+    <div className={`${styles.page} ${archive ? styles.pageArchived : ''}`}>
       <div className={styles.header}>
         <div className={styles.filters}>
           <div className={styles.searchWrapper}>
@@ -302,6 +322,11 @@ export const NaraIncentivePage: React.FC = () => {
             )}
           </div>
         </div>
+        {archive && canExport('nara-incentive') && (
+          <button type="button" className={styles.archiveExportButton} onClick={handleExport}>
+            Export {archive.label}
+          </button>
+        )}
       </div>
 
       <div className={styles.stats}>
@@ -406,6 +431,21 @@ export const NaraIncentivePage: React.FC = () => {
           </div>
         )}
       </div>
+
+      {!archive && archives.length > 0 && (
+        <ArchiveYearList>
+          {archives.map(a => (
+            <ArchiveYearSection<NaraIncentiveSubmission[]>
+              key={a.id}
+              archive={a}
+              summary={a.summary?.nara_incentive_submissions != null ? `${a.summary.nara_incentive_submissions} Einträge` : undefined}
+              load={() => naraIncentiveService.getAllSubmissions(undefined, a.id)}
+            >
+              {data => <NaraIncentivePage archive={a} initialSubmissions={data} />}
+            </ArchiveYearSection>
+          ))}
+        </ArchiveYearList>
+      )}
 
       {contextMenu && (
         <div

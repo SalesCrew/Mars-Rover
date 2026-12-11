@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { X, CheckSquare, Square, DownloadSimple } from '@phosphor-icons/react';
 import { marketChainFilterOptions } from '../../utils/marketChains';
 import styles from './FragebogenDistributionExportModal.module.css';
+import { useDataArchives } from '../../services/dataArchiveService';
 
 export interface DistributionQuestionOption {
   id: string;
@@ -79,6 +80,8 @@ export const FragebogenDistributionExportModal: React.FC<FragebogenDistributionE
   const [selectedChains, setSelectedChains] = useState<string[]>([]);
   const [targetFilter, setTargetFilter] = useState<'all' | 'distribution' | 'quality'>('all');
   const [startDate, setStartDate] = useState('');
+  // Jahresabschluss: without dates, closed years are left out of the export.
+  const archives = useDataArchives();
   const [endDate, setEndDate] = useState('');
   const [compressToQuarter, setCompressToQuarter] = useState(false);
   const [targetQuarterYear, setTargetQuarterYear] = useState(defaultTargetQuarter.year);
@@ -402,7 +405,9 @@ export const FragebogenDistributionExportModal: React.FC<FragebogenDistributionE
               </div>
               <p className={styles.dateHint}>
                 Filtert nach dem Antwortdatum, inklusive Beginn und Ende (Europe/Vienna).
-                Ohne Datum wird der gesamte Zeitraum exportiert.
+                {archives.length === 0
+                  ? ' Ohne Datum wird der gesamte Zeitraum exportiert.'
+                  : ` Ohne Datum werden nur aktuelle Antworten exportiert. Abgeschlossene Jahre (${archives.map(a => `Archiv ${a.label}`).join(', ')}) sind mit einem Zeitraum enthalten.`}
               </p>
               <p className={styles.dateHint}>
                 In der Quartalsansicht bleiben verlängerte Perfect-Store-Fragebögen in ihrem ursprünglichen Quartal.

@@ -10,6 +10,7 @@ import {
   Clock,
   Camera,
   Package,
+  Archive,
 } from '@phosphor-icons/react';
 
 // Both the sidebar and access editor use the production admin page catalog.
@@ -27,3 +28,10 @@ export const ADMIN_PAGES = [
   { key: 'produkte', label: 'Produkte', icon: Package },
 ] as const;
 export type AdminPage = (typeof ADMIN_PAGES)[number]['key'];
+
+// Pages for admins only. They are not part of the customer page catalog above,
+// so customer permissions stay unchanged.
+export const ADMIN_ONLY_PAGES = [
+  { key: 'archiv', label: 'Archiv', icon: Archive },
+] as const;
+export type AdminSidebarPage = AdminPage | (typeof ADMIN_ONLY_PAGES)[number]['key'];

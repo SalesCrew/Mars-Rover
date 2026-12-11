@@ -52,11 +52,13 @@ export interface SubmitVorverkaufDTO {
 class VorverkaufService {
   private baseUrl = `${API_BASE_URL}/vorverkauf`;
 
-  async getAllEntries(glId?: string, search?: string): Promise<VorverkaufEntry[]> {
+  async getAllEntries(glId?: string, search?: string, archiveId?: string): Promise<VorverkaufEntry[]> {
     try {
       const params = new URLSearchParams();
       if (glId) params.append('glId', glId);
       if (search) params.append('search', search);
+      // Jahresabschluss: closed years are only returned when one is requested.
+      if (archiveId) params.append('archive', archiveId);
       
       const url = params.toString() ? `${this.baseUrl}?${params}` : this.baseUrl;
       const response = await fetch(url);

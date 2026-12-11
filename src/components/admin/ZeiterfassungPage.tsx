@@ -6,6 +6,8 @@ import { ArrowCounterClockwise, CaretDown, CaretRight, CaretLeft, Storefront, Ca
 import XLSX from 'xlsx-js-style';
 import fragebogenService from '../../services/fragebogenService';
 import styles from './ZeiterfassungPage.module.css';
+import { ArchiveYearList, ArchiveYearSection } from './ArchiveYearSection';
+import { useDataArchives, type DataArchive } from '../../services/dataArchiveService';
 import MagicBento from './MagicBento';
 import StichprobeModal from './StichprobeModal';
 import type { StichprobeSegment } from './StichprobeModal';
@@ -131,7 +133,51 @@ const zusatzReasonIcons: Record<string, React.ElementType> = {
 
 interface ZeiterfassungPageProps {
   viewMode: 'date' | 'profile';
+  /** Jahresabschluss: renders one closed year with the same UI. */
+  archive?: DataArchive;
+  initialData?: ZeiterfassungRawData;
 }
+
+type DayTrackingValue = { day_start_time: string | null; day_end_time: string | null; skipped_first_fahrzeit: boolean; vehicle_usage?: string; vehicle_start_time?: string | null; km_stand_start?: number | null; km_stand_end?: number | null; status?: string; updated_at?: string };
+type ZeiterfassungRawData = { zeit: any[]; zusatz: any[]; dayTracking: any[] };
+
+const toDayTrackingMap = (rows: any[]): Record<string, DayTrackingValue> => {
+  const dtMap: Record<string, DayTrackingValue> = {};
+  rows.forEach((dt: any) => {
+    const val = {
+      day_start_time: dt.day_start_time || null,
+      day_end_time: dt.day_end_time || null,
+      skipped_first_fahrzeit: dt.skipped_first_fahrzeit || false,
+      vehicle_usage: dt.vehicle_usage,
+      vehicle_start_time: dt.vehicle_start_time,
+      km_stand_start: dt.km_stand_start ?? null,
+      km_stand_end: dt.km_stand_end ?? null,
+      status: dt.status,
+      updated_at: dt.updated_at
+    };
+    dtMap[`${dt.tracking_date}-${dt.gebietsleiter_id}`] = val;
+    dtMap[`${dt.gebietsleiter_id}-${dt.tracking_date}`] = val;
+  });
+  return dtMap;
+};
+
+const fetchJsonStrict = async (url: string) => {
+  const response = await fetch(url);
+  const body = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(body?.error || 'Zeiterfassung konnte nicht geladen werden.');
+  return body;
+};
+
+/** Loads one closed year, or an explicit date range, with all three admin sources. */
+const loadZeiterfassungRaw = async (query: { archive?: string; start_date?: string; end_date?: string }): Promise<ZeiterfassungRawData> => {
+  const params = new URLSearchParams(Object.entries(query).filter(([, v]) => Boolean(v)) as [string, string][]).toString();
+  const [zeit, zusatz, dayTracking] = await Promise.all([
+    fetchJsonStrict(`${fragebogenService.API_URL}/zeiterfassung/admin?${params}`),
+    fetchJsonStrict(`${fragebogenService.API_URL}/zusatz-zeiterfassung-all?${params}`),
+    fetchJsonStrict(`${fragebogenService.API_URL}/day-tracking-all?${params}`),
+  ]);
+  return { zeit: zeit || [], zusatz: zusatz || [], dayTracking: dayTracking || [] };
+};
 
 // ── Shared homeoffice rule helper ──────────────────────────────────────────
 // Returns info about the final chronological action of a day.
@@ -272,7 +318,52 @@ const exportToExcel = (data: string[][], filename: string) => {
   XLSX.writeFile(workbook, filename);
 };
 
-export const ZeiterfassungPage: React.FC<ZeiterfassungPageProps> = ({ viewMode }) => {
+// Jahresabschluss: current data first, each closed year as a collapsed row
+// that loads and then opens the same view for that year.
+export const ZeiterfassungPage: React.FC<ZeiterfassungPageProps> = (props) => {
+  const archives = useDataArchives();
+  const { canExport } = useAdminAccess();
+  if (props.archive) return <ZeiterfassungPageView {...props} />;
+  return (
+    <>
+      <ZeiterfassungPageView {...props} archives={archives} />
+      {archives.length > 0 && (
+        <div className={styles.container}>
+          <ArchiveYearList>
+            {archives.map(a => (
+              <ArchiveYearSection<ZeiterfassungRawData>
+                key={a.id}
+                archive={a}
+                summary={a.summary?.fb_day_tracking != null ? `${a.summary.fb_day_tracking} Arbeitstage` : undefined}
+                load={() => loadZeiterfassungRaw({ archive: a.id })}
+              >
+                {data => (
+                  <>
+                    {canExport('zeiterfassung') && (
+                      <div className={styles.archiveToolbar}>
+                        <button
+                          type="button"
+                          className={styles.archiveExportButton}
+                          onClick={() => window.dispatchEvent(new CustomEvent('zeiterfassung:export', { detail: { archiveId: a.id } }))}
+                        >
+                          Export {a.label}
+                        </button>
+                      </div>
+                    )}
+                    <ZeiterfassungPageView viewMode={props.viewMode} archive={a} initialData={data} />
+                  </>
+                )}
+              </ArchiveYearSection>
+            ))}
+          </ArchiveYearList>
+        </div>
+      )}
+    </>
+  );
+};
+
+const NO_ARCHIVES: DataArchive[] = [];
+const ZeiterfassungPageView: React.FC<ZeiterfassungPageProps & { archives?: DataArchive[] }> = ({ viewMode, archive, initialData, archives = NO_ARCHIVES }) => {
   const { canWrite, canExport } = useAdminAccess();
   const [entries, setEntries] = useState<ZeiterfassungEntry[]>([]);
   const [zusatzEntries, setZusatzEntries] = useState<ZusatzZeiterfassungEntry[]>([]);
@@ -343,6 +434,12 @@ export const ZeiterfassungPage: React.FC<ZeiterfassungPageProps> = ({ viewMode }
   const [stichprobeData, setStichprobeData] = useState<{ glName: string; date: string; segments: StichprobeSegment[] } | null>(null);
 
   useEffect(() => {
+    // An archive row hands over the year it already loaded.
+    if (initialData) {
+      applyLoadedData(initialData.zeit, initialData.zusatz, initialData.dayTracking);
+      setLoading(false);
+      return;
+    }
     loadData();
   }, []);
 
@@ -435,36 +532,25 @@ export const ZeiterfassungPage: React.FC<ZeiterfassungPageProps> = ({ viewMode }
     setStichprobeContextMenu(null);
   };
 
+  const applyLoadedData = (zeitData: any[], zusatzData: any[], dayTrackingAll: any[]) => {
+    setEntries(zeitData);
+    setZusatzEntries(zusatzData);
+    if (dayTrackingAll && dayTrackingAll.length > 0) {
+      const dtMap = toDayTrackingMap(dayTrackingAll);
+      setDayTrackingData(prev => ({ ...dtMap, ...prev }));
+    }
+  };
+
   const loadData = async () => {
     try {
       setLoading(true);
+      const archiveQuery = archive ? `?archive=${encodeURIComponent(archive.id)}` : '';
       const [zeitData, zusatzData, dayTrackingAll] = await Promise.all([
-        fragebogenService.zeiterfassung.getForAdmin(),
-        fetch(`${fragebogenService.API_URL}/zusatz-zeiterfassung-all`).then(r => r.ok ? r.json() : []),
-        fetch(`${fragebogenService.API_URL}/day-tracking-all`).then(r => r.ok ? r.json() : [])
+        fragebogenService.zeiterfassung.getForAdmin(archive ? { archive: archive.id } : undefined),
+        fetch(`${fragebogenService.API_URL}/zusatz-zeiterfassung-all${archiveQuery}`).then(r => r.ok ? r.json() : []),
+        fetch(`${fragebogenService.API_URL}/day-tracking-all${archiveQuery}`).then(r => r.ok ? r.json() : [])
       ]);
-      setEntries(zeitData);
-      setZusatzEntries(zusatzData);
-      
-      if (dayTrackingAll && dayTrackingAll.length > 0) {
-        const dtMap: Record<string, { day_start_time: string | null; day_end_time: string | null; skipped_first_fahrzeit: boolean; vehicle_usage?: string; vehicle_start_time?: string | null; km_stand_start?: number | null; km_stand_end?: number | null; status?: string; updated_at?: string }> = {};
-        dayTrackingAll.forEach((dt: any) => {
-          const val = {
-            day_start_time: dt.day_start_time || null,
-            day_end_time: dt.day_end_time || null,
-            skipped_first_fahrzeit: dt.skipped_first_fahrzeit || false,
-            vehicle_usage: dt.vehicle_usage,
-            vehicle_start_time: dt.vehicle_start_time,
-            km_stand_start: dt.km_stand_start ?? null,
-            km_stand_end: dt.km_stand_end ?? null,
-            status: dt.status,
-            updated_at: dt.updated_at
-          };
-          dtMap[`${dt.tracking_date}-${dt.gebietsleiter_id}`] = val;
-          dtMap[`${dt.gebietsleiter_id}-${dt.tracking_date}`] = val;
-        });
-        setDayTrackingData(prev => ({ ...dtMap, ...prev }));
-      }
+      applyLoadedData(zeitData, zusatzData, dayTrackingAll);
     } catch (error) {
       console.error('Error loading zeiterfassung:', error);
     } finally {
@@ -954,7 +1040,10 @@ export const ZeiterfassungPage: React.FC<ZeiterfassungPageProps> = ({ viewMode }
 
   // Export handler
   useEffect(() => {
-    const handleExport = async () => {
+    const handleExport = async (event?: Event) => {
+      // Header export = current data; an archived year exports from its own row.
+      const requestedArchive = (event as CustomEvent | undefined)?.detail?.archiveId;
+      if ((requestedArchive || null) !== (archive?.id || null)) return;
       if (viewMode === 'date') {
         const exportData: string[][] = [
           ['Datum', 'Gebietsleiter', 'Markt', 'Handelskette', 'Adresse', 'PLZ', 'Ort', 'Fahrzeit Von', 'Fahrzeit Bis', 'Fahrzeit Dauer (min)', 'Besuchszeit Von', 'Besuchszeit Bis', 'Besuchszeit Dauer (min)', 'KM Start', 'KM Ende']
@@ -1023,7 +1112,7 @@ export const ZeiterfassungPage: React.FC<ZeiterfassungPageProps> = ({ viewMode }
         }
 
         const today = new Date().toISOString().split('T')[0];
-        exportToExcel(exportData, `Zeiterfassung_${today}.xlsx`);
+        exportToExcel(exportData, archive ? `Zeiterfassung_Archiv_${archive.label}.xlsx` : `Zeiterfassung_${today}.xlsx`);
       } else if (viewMode === 'profile' && selectedGLId) {
         const glEntries = entries.filter(e => e.gebietsleiter_id === selectedGLId);
         const glName = glEntries[0]?.gebietsleiter
@@ -1065,20 +1154,47 @@ export const ZeiterfassungPage: React.FC<ZeiterfassungPageProps> = ({ viewMode }
         }
 
         const today = new Date().toISOString().split('T')[0];
-        exportToExcel(exportData, `Zeiterfassung_${glName}_${today}.xlsx`);
+        exportToExcel(exportData, archive ? `Zeiterfassung_${glName}_Archiv_${archive.label}.xlsx` : `Zeiterfassung_${glName}_${today}.xlsx`);
       }
     };
 
     if (canExport('zeiterfassung')) window.addEventListener('zeiterfassung:export', handleExport);
     return () => window.removeEventListener('zeiterfassung:export', handleExport);
-  }, [viewMode, entries, zusatzEntries, selectedGLId, canExport]);
+  }, [viewMode, entries, zusatzEntries, selectedGLId, canExport, archive]);
 
   // Diäten export handler
   useEffect(() => {
+    const entriesInMemory = entries;
+    const zusatzInMemory = zusatzEntries;
+    const dayTrackingInMemory = dayTrackingData;
     const handleDiaetenExport = async (e: Event) => {
       const { month, year } = (e as CustomEvent).detail as { month: number; year: number };
       const daysInMonth = new Date(year, month + 1, 0).getDate();
       const monthStr = String(month + 1).padStart(2, '0');
+      // Jahresabschluss: days of a closed year are not in memory. Such a month
+      // is loaded explicitly (a date range always includes archived days).
+      const monthFirst = `${year}-${monthStr}-01`;
+      const monthLast = `${year}-${monthStr}-${String(daysInMonth).padStart(2, '0')}`;
+      const monthTouchesArchive = archives.some(a => a.period_start <= monthLast && a.period_end >= monthFirst);
+      let monthData: ZeiterfassungRawData | null = null;
+      if (monthTouchesArchive) {
+        try {
+          const shift = (date: string, days: number) => {
+            const d = new Date(`${date}T00:00:00Z`);
+            d.setUTCDate(d.getUTCDate() + days);
+            return d.toISOString().slice(0, 10);
+          };
+          // One day of margin on both sides covers the Vienna/UTC offset of visit timestamps;
+          // the export below keeps only days of the chosen month.
+          monthData = await loadZeiterfassungRaw({ start_date: shift(monthFirst, -1), end_date: shift(monthLast, 2) });
+        } catch (error) {
+          alert(error instanceof Error ? error.message : 'Diäten-Daten konnten nicht geladen werden.');
+          return;
+        }
+      }
+      const entries: ZeiterfassungEntry[] = monthData ? monthData.zeit : entriesInMemory;
+      const zusatzEntries: ZusatzZeiterfassungEntry[] = monthData ? monthData.zusatz : zusatzInMemory;
+      const dayTrackingData = monthData ? toDayTrackingMap(monthData.dayTracking) : dayTrackingInMemory;
       const exportMonthKey = `${year}-${monthStr}-01`;
       const DIAETEN_RATE_CUTOVER_MONTH = '2026-05-01';
 
@@ -1690,9 +1806,11 @@ export const ZeiterfassungPage: React.FC<ZeiterfassungPageProps> = ({ viewMode }
       }
     };
 
+    // Diäten always come from the main view, which loads closed-year months itself.
+    if (archive) return;
     if (canExport('zeiterfassung')) window.addEventListener('zeiterfassung:export-diaeten', handleDiaetenExport);
     return () => window.removeEventListener('zeiterfassung:export-diaeten', handleDiaetenExport);
-  }, [entries, zusatzEntries, dayTrackingData, canExport]);
+  }, [entries, zusatzEntries, dayTrackingData, canExport, archive, archives]);
 
   const loadGLDayDetails = async (glId: string, date: string, key: string) => {
     if (detailedEntries[key]) return; // Already loaded

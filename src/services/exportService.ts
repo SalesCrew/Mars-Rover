@@ -29,6 +29,8 @@ export interface ExportConfig {
     dateRange?: { start: string; end: string };
     glIds?: string[];
     welleIds?: string[];
+    /** Jahresabschluss: export exactly this closed year instead of current data. */
+    archiveId?: string;
   };
   options?: {
     expandPaletteProducts?: boolean;
@@ -190,9 +192,9 @@ class ExportService {
   /**
    * Fetch all waves for the single-wave export dropdown
    */
-  async getWellen(): Promise<WelleSummary[]> {
+  async getWellen(archiveId?: string): Promise<WelleSummary[]> {
     try {
-      const response = await fetch(`${API_BASE_URL}/wellen`);
+      const response = await fetch(`${API_BASE_URL}/wellen${archiveId ? `?archive=${encodeURIComponent(archiveId)}` : ''}`);
       if (!response.ok) return [];
       const data = await response.json();
       return (data || []).map((w: any) => ({

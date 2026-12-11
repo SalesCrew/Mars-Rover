@@ -5,6 +5,8 @@ import { MagnifyingGlass, User, Storefront, CaretDown, X, Calendar, Tag, ArrowsL
 import { produktersatzService, type ProduktErsatzEntry } from '../../services/produktersatzService';
 import { gebietsleiterService } from '../../services/gebietsleiterService';
 import styles from './VorverkaufPage.module.css';
+import { ArchiveYearList, ArchiveYearSection } from './ArchiveYearSection';
+import { useDataArchives, type DataArchive } from '../../services/dataArchiveService';
 
 interface GL {
   id: string;
@@ -19,10 +21,17 @@ const reasonColors: Record<string, { bg: string; text: string }> = {
   'Produkttausch': { bg: 'rgba(16, 185, 129, 0.1)', text: '#059669' }
 };
 
-export const ProduktErsatzPage: React.FC = () => {
+interface ProduktErsatzPageProps {
+  /** Jahresabschluss: renders one closed year with the same UI. */
+  archive?: DataArchive;
+  initialEntries?: ProduktErsatzEntry[];
+}
+
+export const ProduktErsatzPage: React.FC<ProduktErsatzPageProps> = ({ archive, initialEntries }) => {
   const { canExport } = useAdminAccess();
-  const [entries, setEntries] = useState<ProduktErsatzEntry[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
+  const archives = useDataArchives();
+  const [entries, setEntries] = useState<ProduktErsatzEntry[]>(initialEntries ?? []);
+  const [isLoading, setIsLoading] = useState(!initialEntries);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedGLId, setSelectedGLId] = useState<string | null>(null);
   const [availableGLs, setAvailableGLs] = useState<GL[]>([]);
@@ -46,12 +55,20 @@ export const ProduktErsatzPage: React.FC = () => {
 
   // Load entries when filters change
   useEffect(() => {
+    // An archive row hands over the unfiltered year it already loaded.
+    // Idempotent, so StrictMode's second effect run does not reload it.
+    if (initialEntries && !selectedGLId && !searchQuery) {
+      setEntries(initialEntries);
+      setIsLoading(false);
+      return;
+    }
     const loadEntries = async () => {
       setIsLoading(true);
       try {
         const data = await produktersatzService.getAllEntries(
           selectedGLId || undefined,
-          searchQuery || undefined
+          searchQuery || undefined,
+          archive?.id
         );
         setEntries(data);
       } catch (error) {
@@ -183,19 +200,27 @@ export const ProduktErsatzPage: React.FC = () => {
     XLSX.utils.book_append_sheet(workbook, buildSheet(entnommenRows), 'Entnommen');
     XLSX.utils.book_append_sheet(workbook, buildSheet(ausgegebenRows), 'Ausgegeben');
     const today = new Date().toISOString().split('T')[0];
-    XLSX.writeFile(workbook, `Produkttausch_${today}.xlsx`);
-  }, [entries, canExport]);
+    XLSX.writeFile(workbook, archive ? `Produkttausch_Archiv_${archive.label}.xlsx` : `Produkttausch_${today}.xlsx`);
+  }, [entries, canExport, archive]);
 
   useEffect(() => {
+    // The header export covers current data only; an archived year exports from its own row.
+    if (archive) return;
     if (canExport('produktersatz')) window.addEventListener('produktersatz:export', handleExport);
     return () => window.removeEventListener('produktersatz:export', handleExport);
-  }, [handleExport, canExport]);
+  }, [handleExport, canExport, archive]);
 
   return (
-    <div className={styles.page}>
+    <div className={`${styles.page} ${archive ? styles.pageArchived : ''}`}>
       {/* Header with filters */}
       <div className={styles.header}>
-        <h1 className={styles.title}>Produktersatz</h1>
+        {archive ? (
+          canExport('produktersatz') ? (
+            <button type="button" className={styles.archiveExportButton} onClick={handleExport}>
+              Export {archive.label}
+            </button>
+          ) : <span />
+        ) : <h1 className={styles.title}>Produktersatz</h1>}
         
         <div className={styles.filters}>
           {/* Search */}
@@ -379,6 +404,20 @@ export const ProduktErsatzPage: React.FC = () => {
           </div>
         )}
       </div>
+
+      {!archive && archives.length > 0 && (
+        <ArchiveYearList>
+          {archives.map(a => (
+            <ArchiveYearSection<ProduktErsatzEntry[]>
+              key={a.id}
+              archive={a}
+              load={() => produktersatzService.getAllEntries(undefined, undefined, a.id)}
+            >
+              {data => <ProduktErsatzPage archive={a} initialEntries={data} />}
+            </ArchiveYearSection>
+          ))}
+        </ArchiveYearList>
+      )}
     </div>
   );
 };

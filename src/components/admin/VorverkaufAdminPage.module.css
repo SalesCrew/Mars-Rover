@@ -854,3 +854,15 @@
     grid-template-columns: repeat(2, 1fr);
   }
 }
+
+/* Jahresabschluss: a closed year rendered inside its archive row */
+.vorverkaufPageArchived {
+  padding: 0;
+  min-height: 0;
+}
+
+.archiveEmpty {
+  margin: 0;
+  color: #64748B;
+  font-size: 14px;
+}
