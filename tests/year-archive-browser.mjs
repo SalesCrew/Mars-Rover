@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { spawn } from 'node:child_process';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { createYearArchiveHarness, TEST_PASSWORD } from '../../backend/tests/helpers/yearArchiveHarness.mjs';
 
 // Jahresabschluss in the real admin app: Chromium (default) or WebKit (--webkit).
 // The backend runs on a local PGlite database with synthetic data only; every
 // request to a host other than 127.0.0.1/localhost is aborted.
+const XLSX = createRequire(import.meta.url)('xlsx-js-style');
 const { chromium, webkit } = createRequire(import.meta.url)('/Users/kiliansternath/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright');
 const engine = process.argv.includes('--webkit') ? 'webkit' : 'chromium';
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -234,6 +235,45 @@ try {
   await sleep(2000);
   admin.off('download', countDownload);
   check('Zeiterfassung header export creates exactly one file', exportDownloads === 1);
+
+  // Header export with month and year (like Diäten): only the chosen month.
+  const exportedDays = async download => {
+    const workbook = XLSX.read(await readFile(await download.path()), { type: 'buffer' });
+    const rows = XLSX.utils.sheet_to_json(workbook.Sheets[workbook.SheetNames[0]], { header: 1 }).slice(1);
+    const day = cell => typeof cell === 'number' ? new Date(Math.round((cell - 25569) * 864e5)).toISOString().slice(0, 10) : String(cell);
+    return [...new Set(rows.map(row => day(row[0])))].sort().join(',');
+  };
+  const exportMonth = async (year, monthLabel) => {
+    await admin.locator('header').getByRole('button', { name: 'Export', exact: true }).click();
+    await admin.getByRole('button', { name: /^Zeiterfassung Arbeitszeiten/ }).click();
+    const dialog = admin.getByRole('dialog', { name: 'Zeiterfassung Export' });
+    check(`Zeiterfassung export ${monthLabel}: 12 months to choose`, await dialog.getByRole('radio').count() === 12);
+    await dialog.getByLabel('Jahr').selectOption(String(year));
+    await dialog.getByRole('radio', { name: monthLabel, exact: true }).check();
+    await dialog.getByText(`${monthLabel} ${year}`, { exact: true }).waitFor();
+    if (monthLabel === 'November') await shot(admin, 'zeiterfassung-month-export-dialog');
+    const [download] = await Promise.all([
+      admin.waitForEvent('download'),
+      dialog.getByRole('button', { name: 'Exportieren', exact: true }).click(),
+    ]);
+    return download;
+  };
+  const rangeLoads = from => requests.slice(from).filter(r => /\/(zeiterfassung\/admin|zusatz-zeiterfassung-all|day-tracking-all)\?/.test(r.url));
+  let requestMark = requests.length;
+  const december = await exportMonth(2026, 'Dezember');
+  check('Zeiterfassung December: file named after the month', december.suggestedFilename() === 'Zeiterfassung_12_2026.xlsx');
+  check('Zeiterfassung December: only its days (01.12. 00:15 Vienna counts as December)', await exportedDays(december) === '2026-12-01,2026-12-10');
+  check('Zeiterfassung December: an open month loads nothing extra', rangeLoads(requestMark).length === 0);
+  requestMark = requests.length;
+  const november = await exportMonth(2026, 'November');
+  check('Zeiterfassung November (closed): file named after the month', november.suggestedFilename() === 'Zeiterfassung_11_2026.xlsx');
+  check('Zeiterfassung November (closed): only its days (30.11. 23:15 Vienna counts as November)', await exportedDays(november) === '2026-11-30');
+  check('Zeiterfassung November (closed): loaded by explicit dates, all three sources',
+    ['/zeiterfassung/admin?', '/zusatz-zeiterfassung-all?', '/day-tracking-all?'].every(path => rangeLoads(requestMark)
+      .some(r => r.url.includes(path) && r.url.includes('start_date=2026-10-31') && r.url.includes('end_date=2026-12-02'))));
+  check('Zeiterfassung November (closed): no archive request', !requests.slice(requestMark).some(r => new URL(r.url).searchParams.has('archive')));
+  const june = await exportMonth(2026, 'Juni');
+  check('Zeiterfassung June (closed): only its days', await exportedDays(june) === '2026-06-01');
 
   // Dashboard export: choosing "Archiv 2026" sends the archive id.
   await openPage(admin, 'Dashboard');

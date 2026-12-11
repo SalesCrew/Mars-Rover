@@ -1257,9 +1257,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen = true }) => {
       <ZeiterfassungExportModal
         isOpen={canExport('zeiterfassung') && showZeiterfassungExportModal}
         onClose={() => setShowZeiterfassungExportModal(false)}
-        onExportZeiterfassung={() => {
+        onExportZeiterfassung={(month: number, year: number) => {
           setShowZeiterfassungExportModal(false);
-          window.dispatchEvent(new CustomEvent('zeiterfassung:export'));
+          window.dispatchEvent(new CustomEvent('zeiterfassung:export', { detail: { month, year } }));
         }}
         onExportDiaeten={(month: number, year: number) => {
           setShowZeiterfassungExportModal(false);

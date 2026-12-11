@@ -5,7 +5,7 @@ import styles from './ZeiterfassungExportModal.module.css';
 interface ZeiterfassungExportModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onExportZeiterfassung: () => void;
+  onExportZeiterfassung: (month: number, year: number) => void;
   onExportDiaeten: (month: number, year: number) => void;
 }
 
@@ -21,7 +21,7 @@ export const ZeiterfassungExportModal: React.FC<ZeiterfassungExportModalProps> =
   onExportDiaeten,
 }) => {
   const now = new Date();
-  const [step, setStep] = useState<'choose' | 'diaeten'>('choose');
+  const [step, setStep] = useState<'choose' | 'zeiterfassung' | 'diaeten'>('choose');
   const [selectedMonth, setSelectedMonth] = useState(now.getMonth());
   const [selectedYear, setSelectedYear] = useState(now.getFullYear());
   const pickerId = useId();
@@ -33,8 +33,10 @@ export const ZeiterfassungExportModal: React.FC<ZeiterfassungExportModalProps> =
     onClose();
   };
 
-  const handleDiaetenExport = () => {
-    onExportDiaeten(selectedMonth, selectedYear);
+  // Zeiterfassung and Diäten share the same month and year picker.
+  const handleExport = () => {
+    if (step === 'zeiterfassung') onExportZeiterfassung(selectedMonth, selectedYear);
+    else onExportDiaeten(selectedMonth, selectedYear);
     setStep('choose');
   };
 
@@ -50,6 +52,11 @@ export const ZeiterfassungExportModal: React.FC<ZeiterfassungExportModalProps> =
                 <h2 className={styles.title} id={`${pickerId}-title`}>Export</h2>
                 <p className={styles.subtitle}>Was möchtest du exportieren?</p>
               </>
+            ) : step === 'zeiterfassung' ? (
+              <>
+                <h2 className={styles.title} id={`${pickerId}-title`}>Zeiterfassung Export</h2>
+                <p className={styles.subtitle}>Monat auswählen</p>
+              </>
             ) : (
               <>
                 <h2 className={styles.title} id={`${pickerId}-title`}>Diäten Export</h2>
@@ -64,7 +71,7 @@ export const ZeiterfassungExportModal: React.FC<ZeiterfassungExportModalProps> =
 
         {step === 'choose' ? (
           <div className={styles.options}>
-            <button className={styles.optionCard} onClick={onExportZeiterfassung}>
+            <button className={styles.optionCard} onClick={() => setStep('zeiterfassung')}>
               <div className={styles.optionIcon} data-color="blue">
                 <ClockCountdown size={28} weight="duotone" />
               </div>
@@ -118,7 +125,7 @@ export const ZeiterfassungExportModal: React.FC<ZeiterfassungExportModalProps> =
               {MONTHS[selectedMonth]} {selectedYear}
             </div>
 
-            <button className={styles.exportBtn} onClick={handleDiaetenExport}>
+            <button className={styles.exportBtn} onClick={handleExport}>
               <DownloadSimple size={18} weight="bold" />
               <span>Exportieren</span>
             </button>

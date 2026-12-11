@@ -76,6 +76,10 @@ try {
           return route.abort();
         }
         if (url.pathname === '/api/fragebogen/zeiterfassung/admin') return route.fulfill({ json: entries });
+        if (url.pathname === '/api/data-archives') return route.fulfill({ json: { archives: [] } });
+        if (/^\/api\/fragebogen\/day-tracking\/fixture-gl\/\d{4}-\d{2}-\d{2}\/summary$/.test(url.pathname)) {
+          return route.fulfill({ json: { dayTracking: null } });
+        }
         if (['/api/markets', '/api/gebietsleiter', '/api/fragebogen/zusatz-zeiterfassung-all',
           '/api/fragebogen/day-tracking-all'].includes(url.pathname)) return route.fulfill({ json: [] });
         unexpected.push(url.pathname);
@@ -123,8 +127,29 @@ try {
         ]);
         assertWorkbook(download.suggestedFilename(), await readFile(await download.path()), month);
       }
+      // Zeiterfassung uses the same picker and exports only the chosen month.
+      for (const month of sampleMonths) {
+        await page.getByRole('button', { name: 'Export', exact: true }).click();
+        await page.getByRole('button', { name: /^Zeiterfassung Arbeitszeiten/ }).click();
+        const dialog = page.getByRole('dialog', { name: 'Zeiterfassung Export' });
+        assert.equal(await dialog.getByRole('radio').count(), 12);
+        await dialog.getByLabel('Jahr').selectOption(String(month.year));
+        await dialog.getByRole('radio', { name: month.label, exact: true }).check();
+        assert.ok(await dialog.getByText(`${month.label} ${month.year}`, { exact: true }).isVisible());
+        const [download] = await Promise.all([
+          page.waitForEvent('download'),
+          dialog.getByRole('button', { name: 'Exportieren', exact: true }).click(),
+        ]);
+        const mm = String(month.month).padStart(2, '0');
+        assert.equal(download.suggestedFilename(), `Zeiterfassung_${mm}_${month.year}.xlsx`);
+        const sheet = XLSX.read(await readFile(await download.path()), { type: 'buffer' }).Sheets.Zeiterfassung;
+        const days = XLSX.utils.sheet_to_json(sheet, { header: 1 }).slice(1).map(row => row[0]);
+        const excelDay = Date.UTC(month.year, month.month - 1, 3) / 86400000 + 25569;
+        assert.ok(days.length > 0 && days.every(day => day === excelDay), `only ${month.label} ${month.year} is exported`);
+        assert.ok(days.length > 0 && XLSX.utils.sheet_to_json(sheet, { header: 1 }).slice(1).every(row => row[2] === month.location));
+      }
       assert.deepEqual(unexpected, []);
-      console.log(`${engine.name()}: all 12 months selectable, keyboard navigation and 3 real XLSX downloads verified.`);
+      console.log(`${engine.name()}: all 12 months selectable, keyboard navigation, 3 Diäten and 3 Zeiterfassung XLSX downloads verified.`);
     } finally {
       await browser.close();
     }

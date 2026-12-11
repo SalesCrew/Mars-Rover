@@ -179,6 +179,19 @@ const loadZeiterfassungRaw = async (query: { archive?: string; start_date?: stri
   return { zeit: zeit || [], zusatz: zusatz || [], dayTracking: dayTracking || [] };
 };
 
+/** One calendar month (month 0–11) as chosen in the export dialog. */
+const exportMonth = (year: number, month: number) => {
+  const mm = String(month + 1).padStart(2, '0');
+  const lastDay = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+  return { year, mm, prefix: `${year}-${mm}-`, first: `${year}-${mm}-01`, last: `${year}-${mm}-${String(lastDay).padStart(2, '0')}` };
+};
+
+const shiftIsoDate = (date: string, days: number) => {
+  const d = new Date(`${date}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+};
+
 // ── Shared homeoffice rule helper ──────────────────────────────────────────
 // Returns info about the final chronological action of a day.
 // "Final" is determined by comparing action end times (besuchszeit_bis / zeit_bis).
@@ -1048,10 +1061,35 @@ const ZeiterfassungPageView: React.FC<ZeiterfassungPageProps & {
 
   // Export handler
   useEffect(() => {
+    const entriesInMemory = entries;
+    const zusatzInMemory = zusatzEntries;
     const handleExport = async (event?: Event) => {
+      const detail = (event as CustomEvent | undefined)?.detail as { archiveId?: string; month?: number; year?: number } | undefined;
       // Header export = current data; an archived year exports from its own row.
-      const requestedArchive = (event as CustomEvent | undefined)?.detail?.archiveId;
-      if ((requestedArchive || null) !== (archive?.id || null)) return;
+      if ((detail?.archiveId || null) !== (archive?.id || null)) return;
+      // Header export with month and year (like Diäten): only that month.
+      const period = !archive && Number.isInteger(detail?.month) && Number.isInteger(detail?.year)
+        ? exportMonth(detail!.year!, detail!.month!)
+        : null;
+      let entries = entriesInMemory;
+      let zusatzEntries = zusatzInMemory;
+      if (period) {
+        // Days of a closed year are not in memory; such a month is loaded explicitly
+        // (a date range always includes archived days).
+        if (archives.some(a => a.period_start <= period.last && a.period_end >= period.first)) {
+          try {
+            // One day of margin on both sides covers the Vienna/UTC offset of visit timestamps.
+            const monthData = await loadZeiterfassungRaw({ start_date: shiftIsoDate(period.first, -1), end_date: shiftIsoDate(period.last, 2) });
+            entries = monthData.zeit;
+            zusatzEntries = monthData.zusatz;
+          } catch (error) {
+            alert(error instanceof Error ? error.message : 'Zeiterfassung konnte nicht geladen werden.');
+            return;
+          }
+        }
+        entries = entries.filter(e => toViennaDate(e.created_at).startsWith(period.prefix));
+        zusatzEntries = zusatzEntries.filter(z => (z.entry_date || '').startsWith(period.prefix));
+      }
       if (viewMode === 'date') {
         const exportData: string[][] = [
           ['Datum', 'Gebietsleiter', 'Markt', 'Handelskette', 'Adresse', 'PLZ', 'Ort', 'Fahrzeit Von', 'Fahrzeit Bis', 'Fahrzeit Dauer (min)', 'Besuchszeit Von', 'Besuchszeit Bis', 'Besuchszeit Dauer (min)', 'KM Start', 'KM Ende']
@@ -1120,12 +1158,13 @@ const ZeiterfassungPageView: React.FC<ZeiterfassungPageProps & {
         }
 
         const today = new Date().toISOString().split('T')[0];
-        exportToExcel(exportData, archive ? `Zeiterfassung_Archiv_${archive.label}.xlsx` : `Zeiterfassung_${today}.xlsx`);
+        exportToExcel(exportData, period ? `Zeiterfassung_${period.mm}_${period.year}.xlsx`
+          : archive ? `Zeiterfassung_Archiv_${archive.label}.xlsx` : `Zeiterfassung_${today}.xlsx`);
       } else if (viewMode === 'profile' && selectedGLId) {
         const glEntries = entries.filter(e => e.gebietsleiter_id === selectedGLId);
-        const glName = glEntries[0]?.gebietsleiter
-          ? `${glEntries[0].gebietsleiter.first_name}_${glEntries[0].gebietsleiter.last_name}`
-          : 'GL';
+        // The name also comes from the loaded data, so a month without visits keeps it.
+        const glPerson = glEntries[0]?.gebietsleiter || entriesInMemory.find(e => e.gebietsleiter_id === selectedGLId)?.gebietsleiter;
+        const glName = glPerson ? `${glPerson.first_name}_${glPerson.last_name}` : 'GL';
 
         const exportData: string[][] = [
           ['Datum', 'Markt', 'Handelskette', 'Adresse', 'PLZ', 'Ort', 'Fahrzeit Von', 'Fahrzeit Bis', 'Fahrzeit Dauer (min)', 'Besuchszeit Von', 'Besuchszeit Bis', 'Besuchszeit Dauer (min)', 'KM Start', 'KM Ende']
@@ -1162,13 +1201,14 @@ const ZeiterfassungPageView: React.FC<ZeiterfassungPageProps & {
         }
 
         const today = new Date().toISOString().split('T')[0];
-        exportToExcel(exportData, archive ? `Zeiterfassung_${glName}_Archiv_${archive.label}.xlsx` : `Zeiterfassung_${glName}_${today}.xlsx`);
+        exportToExcel(exportData, period ? `Zeiterfassung_${glName}_${period.mm}_${period.year}.xlsx`
+          : archive ? `Zeiterfassung_${glName}_Archiv_${archive.label}.xlsx` : `Zeiterfassung_${glName}_${today}.xlsx`);
       }
     };
 
     if (canExport('zeiterfassung')) window.addEventListener('zeiterfassung:export', handleExport);
     return () => window.removeEventListener('zeiterfassung:export', handleExport);
-  }, [viewMode, entries, zusatzEntries, selectedGLId, canExport, archive]);
+  }, [viewMode, entries, zusatzEntries, selectedGLId, canExport, archive, archives]);
 
   // Diäten export handler
   useEffect(() => {
