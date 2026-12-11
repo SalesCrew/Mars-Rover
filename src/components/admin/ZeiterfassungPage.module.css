@@ -1281,3 +1281,8 @@
   font-weight: 600;
   cursor: pointer;
 }
+
+/* Jahresabschluss: a closed year's row between the days */
+.archiveSlot {
+  margin-bottom: 32px;
+}

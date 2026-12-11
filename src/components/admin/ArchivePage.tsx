@@ -1,6 +1,7 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Archive, ArrowCounterClockwise, CheckCircle, Info, Warning } from '@phosphor-icons/react';
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { Archive, ArrowCounterClockwise, CaretDown, Check, CheckCircle, Info, Warning } from '@phosphor-icons/react';
 import styles from './ArchivePage.module.css';
+import { CustomDatePicker } from './CustomDatePicker';
 import {
   ARCHIVE_COUNT_LABELS,
   dataArchiveService,
@@ -21,6 +22,109 @@ const formatTimestamp = (value: string) => new Intl.DateTimeFormat('de-AT', {
   day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Vienna',
 }).format(new Date(value));
 const total = (counts?: Record<string, number>) => Object.values(counts || {}).reduce((sum, n) => sum + Number(n || 0), 0);
+
+// Year choice in the app's dropdown style (button + menu), with the listbox
+// keyboard contract: arrows/Home/End move, Enter/Space choose, Escape closes.
+const YearDropdown: React.FC<{
+  value: number;
+  options: number[];
+  onChange: (year: number) => void;
+  disabled?: boolean;
+  labelId: string;
+}> = ({ value, options, onChange, disabled = false, labelId }) => {
+  const [open, setOpen] = useState(false);
+  const [active, setActive] = useState(0);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const listRef = useRef<HTMLUListElement>(null);
+  const id = useId();
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointer = (event: MouseEvent) => {
+      if (rootRef.current && !rootRef.current.contains(event.target as Node)) setOpen(false);
+    };
+    document.addEventListener('mousedown', onPointer);
+    listRef.current?.focus();
+    return () => document.removeEventListener('mousedown', onPointer);
+  }, [open]);
+
+  const show = () => {
+    if (disabled) return;
+    setActive(Math.max(0, options.indexOf(value)));
+    setOpen(true);
+  };
+  const close = () => { setOpen(false); buttonRef.current?.focus(); };
+  const choose = (index: number) => {
+    const next = options[index];
+    if (next !== undefined) onChange(next);
+    close();
+  };
+
+  const onButtonKey = (event: React.KeyboardEvent) => {
+    if (['ArrowDown', 'ArrowUp', 'Enter', ' '].includes(event.key)) {
+      event.preventDefault();
+      show();
+    }
+  };
+  const onListKey = (event: React.KeyboardEvent) => {
+    const last = options.length - 1;
+    if (event.key === 'ArrowDown') { event.preventDefault(); setActive(i => Math.min(last, i + 1)); }
+    else if (event.key === 'ArrowUp') { event.preventDefault(); setActive(i => Math.max(0, i - 1)); }
+    else if (event.key === 'Home') { event.preventDefault(); setActive(0); }
+    else if (event.key === 'End') { event.preventDefault(); setActive(last); }
+    else if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); choose(active); }
+    else if (event.key === 'Escape') { event.preventDefault(); close(); }
+    else if (event.key === 'Tab') { setOpen(false); }
+  };
+
+  return (
+    <div className={styles.dropdown} ref={rootRef}>
+      <button
+        ref={buttonRef}
+        type="button"
+        id={`${id}-button`}
+        className={styles.dropdownButton}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-labelledby={`${labelId} ${id}-button`}
+        onClick={() => (open ? setOpen(false) : show())}
+        onKeyDown={onButtonKey}
+        disabled={disabled}
+      >
+        <span>{value}</span>
+        <CaretDown size={12} weight="bold" className={`${styles.dropdownCaret} ${open ? styles.dropdownCaretOpen : ''}`} aria-hidden="true" />
+      </button>
+      {open && (
+        <ul
+          ref={listRef}
+          className={styles.dropdownMenu}
+          role="listbox"
+          tabIndex={-1}
+          aria-labelledby={labelId}
+          aria-activedescendant={`${id}-option-${active}`}
+          onKeyDown={onListKey}
+        >
+          {options.map((option, index) => (
+            <li
+              key={option}
+              id={`${id}-option-${index}`}
+              role="option"
+              aria-selected={option === value}
+              className={`${styles.dropdownItem} ${option === value ? styles.dropdownItemSelected : ''} ${index === active ? styles.dropdownItemActive : ''}`}
+              onMouseEnter={() => setActive(index)}
+              onMouseDown={event => event.preventDefault()}
+              onClick={() => choose(index)}
+            >
+              <span>{option}</span>
+              {option === value && <Check size={14} weight="bold" aria-hidden="true" />}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+};
 
 // Jahresabschluss: close a year (1 January up to a chosen day), see closed
 // years and undo. Closing only records the period; nothing is deleted.
@@ -51,6 +155,7 @@ export const ArchivePage: React.FC = () => {
   const [restoreConfirmation, setRestoreConfirmation] = useState('');
   const [restoring, setRestoring] = useState(false);
   const [restoreError, setRestoreError] = useState<string | null>(null);
+  const [showRestored, setShowRestored] = useState(false);
 
   const loadHistory = useCallback(async () => {
     setHistoryLoading(true);
@@ -152,27 +257,28 @@ export const ArchivePage: React.FC = () => {
         </div>
 
         <div className={styles.form}>
-          <label className={styles.field}>
-            <span>Jahr</span>
-            <select value={year} onChange={event => chooseYear(Number(event.target.value))} disabled={busy !== null}>
-              {years.map(y => <option key={y} value={y}>{y}</option>)}
-            </select>
-          </label>
           <div className={styles.field}>
-            <span>Von</span>
-            <output className={styles.fixedDate}>01.01.{year}</output>
+            <span id="archive-year-label">Jahr</span>
+            <YearDropdown value={year} options={years} onChange={chooseYear} disabled={busy !== null} labelId="archive-year-label" />
           </div>
-          <label className={styles.field}>
+          <div className={styles.field}>
+            <span id="archive-start-label">Von</span>
+            <output className={styles.fixedDate} aria-labelledby="archive-start-label">01.01.{year}</output>
+          </div>
+          <div className={styles.field}>
             <span>Bis einschließlich</span>
-            <input
-              type="date"
-              value={periodEnd}
-              min={`${year}-01-01`}
-              max={maxEndFor(year)}
-              onChange={event => { setPeriodEnd(event.target.value); setConfirmation(''); setMessage(null); }}
-              disabled={busy !== null}
-            />
-          </label>
+            <div className={styles.datePickerField}>
+              <CustomDatePicker
+                value={periodEnd}
+                min={`${year}-01-01`}
+                max={maxEndFor(year)}
+                onChange={value => { setPeriodEnd(value); setConfirmation(''); setMessage(null); }}
+                disabled={busy !== null}
+                ariaLabel="Bis einschließlich"
+                placeholder="Datum wählen"
+              />
+            </div>
+          </div>
           <button type="button" className={styles.secondaryButton} onClick={() => void loadPreview()} disabled={busy !== null || !periodEnd}>
             {busy === 'preview' ? 'Vorschau wird geladen …' : 'Vorschau laden'}
           </button>
@@ -280,9 +386,19 @@ export const ArchivePage: React.FC = () => {
           </ul>
         )}
         {restored.length > 0 && (
-          <details className={styles.restoredDetails}>
-            <summary>Rückgängig gemachte Abschlüsse ({restored.length})</summary>
-            <ul className={styles.archiveList}>
+          <div className={styles.restoredDetails}>
+            <button
+              type="button"
+              className={styles.restoredToggle}
+              aria-expanded={showRestored}
+              aria-controls="archive-restored-list"
+              onClick={() => setShowRestored(open => !open)}
+            >
+              <CaretDown size={14} weight="bold" className={`${styles.dropdownCaret} ${showRestored ? styles.dropdownCaretOpen : ''}`} aria-hidden="true" />
+              Rückgängig gemachte Abschlüsse ({restored.length})
+            </button>
+            {showRestored && (
+            <ul className={styles.archiveList} id="archive-restored-list">
               {restored.map(entry => (
                 <li key={entry.id} className={`${styles.archiveItem} ${styles.archiveItemRestored}`}>
                   <div className={styles.archiveMain}>
@@ -296,7 +412,8 @@ export const ArchivePage: React.FC = () => {
                 </li>
               ))}
             </ul>
-          </details>
+            )}
+          </div>
         )}
       </section>
     </div>

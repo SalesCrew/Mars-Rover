@@ -64,40 +64,161 @@
   color: #334155;
 }
 
-.field select,
 .field input {
   min-width: 160px;
-  height: 40px;
-  padding: 0 12px;
-  border: 1px solid #CBD5E1;
-  border-radius: 10px;
+  height: 38px;
+  padding: 0 14px;
+  border: 1px solid rgba(226, 232, 240, 0.8);
+  border-radius: 8px;
   background: #FFFFFF;
-  color: #0F172A;
+  color: var(--color-text-primary, #1F2937);
   font: inherit;
+  font-size: 13px;
   font-weight: 500;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
 }
 
-.field select:focus-visible,
-.field input:focus-visible {
-  outline: 2px solid #3B82F6;
-  outline-offset: 1px;
+.field input:focus {
+  outline: none;
+  border-color: rgba(59, 130, 246, 0.5);
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.1);
 }
 
+/* Read-only start of the period: same box as the other fields, muted. */
 .fixedDate {
-  height: 40px;
+  height: 38px;
+  min-width: 120px;
+  box-sizing: border-box;
   display: flex;
   align-items: center;
-  padding: 0 12px;
-  border-radius: 10px;
-  background: #F1F5F9;
-  color: #334155;
+  padding: 0 14px;
+  border: 1px solid rgba(226, 232, 240, 0.8);
+  border-radius: 8px;
+  background: #F8FAFC;
+  color: #64748B;
+  font-size: 13px;
   font-weight: 500;
+}
+
+/* The app's CustomDatePicker, sized to the row. */
+.datePickerField {
+  width: 180px;
+}
+
+.datePickerField input {
+  height: 38px;
+  box-sizing: border-box;
+}
+
+/* Year dropdown: the app's dropdown pattern (DashboardFilters). */
+.dropdown {
+  position: relative;
+}
+
+.dropdownButton {
+  height: 38px;
+  min-width: 120px;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0 14px;
+  background: #FFFFFF;
+  border: 1px solid rgba(226, 232, 240, 0.8);
+  border-radius: 8px;
+  font-family: var(--font-family);
+  font-size: 13px;
+  font-weight: 500;
+  color: #1F2937;
+  cursor: pointer;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.dropdownButton:hover:not(:disabled) {
+  border-color: rgba(59, 130, 246, 0.4);
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.05);
+}
+
+.dropdownButton:focus-visible,
+.dropdownButton[aria-expanded='true'] {
+  outline: none;
+  border-color: rgba(59, 130, 246, 0.5);
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.1);
+}
+
+.dropdownButton:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.dropdownCaret {
+  color: #9CA3AF;
+  flex-shrink: 0;
+  transition: transform 0.2s ease, color 0.2s ease;
+}
+
+.dropdownButton:hover .dropdownCaret {
+  color: #3B82F6;
+}
+
+.dropdownCaretOpen {
+  transform: rotate(180deg);
+  color: #3B82F6;
+}
+
+.dropdownMenu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  min-width: 100%;
+  margin: 0;
+  padding: 6px;
+  list-style: none;
+  background: #FFFFFF;
+  border: 1px solid rgba(226, 232, 240, 0.8);
+  border-radius: 10px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.12), 0 4px 12px rgba(0, 0, 0, 0.08);
+  z-index: 100;
+  animation: dropdownSlide 0.15s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.dropdownMenu:focus {
+  outline: none;
+}
+
+@keyframes dropdownSlide {
+  from { opacity: 0; transform: translateY(-8px) scale(0.95); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.dropdownItem {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: 6px;
+  font-size: 13px;
+  font-weight: 500;
+  color: #1F2937;
+  cursor: pointer;
+}
+
+.dropdownItemActive {
+  background: linear-gradient(135deg, rgba(59, 130, 246, 0.08), rgba(37, 99, 235, 0.05));
+  color: #3B82F6;
+}
+
+.dropdownItemSelected {
+  color: #3B82F6;
+  font-weight: 600;
 }
 
 .secondaryButton,
 .primaryButton,
 .dangerButton {
-  height: 40px;
+  height: 38px;
   padding: 0 16px;
   border-radius: 10px;
   font: inherit;
@@ -279,12 +400,33 @@
   gap: 8px;
 }
 
-.restoredDetails summary {
-  cursor: pointer;
+.restoredToggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+  margin-bottom: 8px;
+  border: none;
+  background: none;
+  font-family: var(--font-family);
   font-size: 13px;
   font-weight: 600;
   color: #475569;
-  margin-bottom: 12px;
+  cursor: pointer;
+  border-radius: 6px;
+}
+
+.restoredToggle:hover {
+  color: #1E293B;
+}
+
+.restoredToggle:hover .dropdownCaret {
+  color: #3B82F6;
+}
+
+.restoredToggle:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.12);
 }
 
 @media (max-width: 720px) {
@@ -299,4 +441,11 @@
   .restoreConfirm {
     align-items: stretch;
   }
+}
+
+.secondaryButton:focus-visible,
+.primaryButton:focus-visible,
+.dangerButton:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.18);
 }

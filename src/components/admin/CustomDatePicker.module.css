@@ -212,3 +212,47 @@
 }
 
 
+
+/* Optional limits (min/max) and disabled state */
+.datePickerDisabled .inputWrapper {
+  cursor: not-allowed;
+}
+
+.datePickerDisabled .input {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.navButton:disabled {
+  opacity: 0.35;
+  cursor: default;
+  transform: none;
+}
+
+.navButton:disabled:hover {
+  background: linear-gradient(135deg, rgba(249, 250, 251, 0.8), rgba(255, 255, 255, 0.9));
+  border-color: rgba(226, 232, 240, 0.6);
+  color: var(--color-text-secondary);
+  transform: none;
+}
+
+.dayButton:disabled {
+  background: transparent;
+  border-color: transparent;
+  color: rgba(148, 163, 184, 0.55);
+  cursor: default;
+  transform: none;
+}
+
+.dayButton:focus-visible {
+  outline: none;
+  border-color: rgba(59, 130, 246, 0.6);
+  box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.14);
+}
+
+.dayButton:disabled:hover {
+  background: transparent;
+  border-color: transparent;
+  color: rgba(148, 163, 184, 0.55);
+  transform: none;
+}

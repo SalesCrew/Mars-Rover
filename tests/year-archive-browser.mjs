@@ -55,6 +55,17 @@ const openPage = async (page, label) => {
   await page.getByRole('heading', { level: 1, name: label, exact: true }).first().waitFor();
 };
 const archiveRequests = () => requests.filter(r => new URL(r.url).searchParams.has('archive'));
+const viennaDay = d => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Vienna' }).format(d);
+const today = viennaDay(new Date());
+const yesterday = viennaDay(new Date(new Date(`${today}T12:00:00Z`).getTime() - 864e5));
+const toDE = day => day.split('-').reverse().join('.');
+const yearRow = page => page.locator('section[data-archive-year="2026"]').first();
+// True when the elements appear in this order on the page.
+async function inOrder(page, locators) {
+  const handles = await Promise.all(locators.map(l => l.first().elementHandle()));
+  return page.evaluate(els => els.every((el, i) => i === 0
+    || Boolean(els[i - 1].compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)), handles);
+}
 
 // Opens the year row of the current page and checks: collapsed first, nothing
 // loaded before the click, loading animation, then the content.
@@ -64,6 +75,7 @@ async function expandYear(page, name, contentCheck) {
   const header = row.locator('button[aria-expanded]').first();
   check(`${name}: year row starts collapsed`, await header.getAttribute('aria-expanded') === 'false');
   const before = archiveRequests().length;
+  await row.evaluate(el => el.scrollIntoView({ block: 'center' }));
   await sleep(300);
   check(`${name}: nothing of 2026 is loaded before expanding`, archiveRequests().length === before);
   await shot(page, `${name}-1-collapsed`);
@@ -95,7 +107,55 @@ try {
   // Close 2026 up to 30.11. on the admin-only Archiv page.
   await openPage(admin, 'Archiv');
   await admin.getByRole('heading', { name: 'Jahr abschließen' }).waitFor();
-  await admin.locator('input[type="date"]').fill('2026-11-30');
+  check('Archiv: no browser select, date input or details element', await admin.locator('select, input[type="date"], details').count() === 0);
+  // Year: the app's custom dropdown with listbox keyboard handling.
+  const yearButton = admin.getByRole('button', { name: 'Jahr 2026', exact: true });
+  await yearButton.click();
+  const listbox = admin.getByRole('listbox');
+  await listbox.waitFor();
+  check('Archiv: year dropdown shows 2026 as chosen', await listbox.getByRole('option', { name: '2026' }).getAttribute('aria-selected') === 'true');
+  await sleep(350); // let the menu finish fading in before the screenshot
+  await shot(admin, 'archiv-0-year-dropdown');
+  await admin.keyboard.press('Escape');
+  await listbox.waitFor({ state: 'detached' });
+  check('Archiv: Escape closes the dropdown and focus returns to it', await yearButton.evaluate(el => el === document.activeElement));
+  await yearButton.press('ArrowDown');
+  await listbox.waitFor();
+  await admin.keyboard.press('Enter');
+  await listbox.waitFor({ state: 'detached' });
+  check('Archiv: keyboard opens and chooses in the dropdown', await yearButton.innerText() === '2026');
+  // End date: the app's custom calendar, limited to 01.01. – yesterday.
+  const endInput = admin.getByRole('textbox', { name: 'Bis einschließlich' });
+  check('Archiv: end date defaults to yesterday', await endInput.inputValue() === toDE(yesterday));
+  await endInput.click();
+  const calendar = admin.getByRole('dialog', { name: 'Bis einschließlich – Kalender' });
+  await calendar.waitFor();
+  check('Archiv: calendar opens on the chosen month', (await calendar.innerText()).includes('Dezember 2026'));
+  check('Archiv: today and later cannot be chosen', await calendar.locator(`[data-date="${today}"]`).isDisabled());
+  check('Archiv: no month after December 2026', await calendar.getByRole('button', { name: 'Nächster Monat' }).isDisabled());
+  await sleep(350);
+  await shot(admin, 'archiv-0-calendar');
+  let back = 0;
+  while (await calendar.getByRole('button', { name: 'Vorheriger Monat' }).isEnabled() && back < 24) {
+    await calendar.getByRole('button', { name: 'Vorheriger Monat' }).click();
+    back++;
+  }
+  check('Archiv: calendar stops at January of the year', back === 11 && (await calendar.innerText()).includes('Januar 2026'));
+  for (let i = 0; i < 10; i++) await calendar.getByRole('button', { name: 'Nächster Monat' }).click();
+  await calendar.locator('[data-date="2026-11-30"]').click();
+  await calendar.waitFor({ state: 'detached' });
+  check('Archiv: clicking a day sets the end date', await endInput.inputValue() === '30.11.2026');
+  await endInput.focus();
+  await admin.keyboard.press('Enter');
+  await calendar.waitFor();
+  check('Archiv: keyboard opens the calendar on the chosen day', await admin.evaluate(() => document.activeElement?.getAttribute('data-date')) === '2026-11-30');
+  await admin.keyboard.press('ArrowRight');
+  check('Archiv: arrow keys move through the days', await admin.evaluate(() => document.activeElement?.getAttribute('data-date')) === '2026-12-01');
+  await admin.keyboard.press('ArrowLeft');
+  await admin.keyboard.press('Enter');
+  await calendar.waitFor({ state: 'detached' });
+  check('Archiv: Enter chooses the day and focus returns to the field', await endInput.inputValue() === '30.11.2026'
+    && await endInput.evaluate(el => el === document.activeElement));
   await admin.getByRole('button', { name: 'Vorschau laden' }).click();
   await admin.getByText('Vorschau 01.01.2026 – 30.11.2026').waitFor();
   const previewText = await admin.locator('dl').innerText();
@@ -118,6 +178,8 @@ try {
   await openPage(admin, 'Vorverkauf');
   await admin.locator('section[data-archive-year="2026"]').waitFor();
   check('Vorverkauf: archived entries left the main list', await admin.getByText('Platzierung').count() === 0);
+  check('Vorverkauf: December 2026 above the year, 31.12.2025 below it',
+    await inOrder(admin, [admin.getByText(/01\.12\.2026/), yearRow(admin), admin.getByText(/31\.12\.2025/)]));
   await expandYear(admin, 'vorverkauf', async row => check('Vorverkauf: archived entries inside the year', await row.getByText('Platzierung').count() > 0));
 
   await openPage(admin, 'Produktersatz');
@@ -131,16 +193,25 @@ try {
   await expandYear(admin, 'nara', async row => check('NaRa: year content rendered', (await row.innerText()).trim().length > 40));
 
   await openPage(admin, 'Vorbesteller');
+  await yearRow(admin).waitFor();
   check('Vorbesteller: archived wave not in the main view', await admin.getByText('Welle Q1 2026').count() === 0);
+  check('Vorbesteller: the year sits under Vergangene Wellen between December 2026 and the 2025 wave',
+    await inOrder(admin, [admin.getByRole('heading', { name: 'Vergangene Wellen' }), admin.getByText('Welle Anfang Dezember'), yearRow(admin), admin.getByText('Welle Dezember 2025')]));
   await expandYear(admin, 'vorbesteller', async row => {
     await row.getByText('Welle Q1 2026').first().waitFor();
     check('Vorbesteller: archived waves inside the year', await row.getByText('Welle bis Stichtag').count() > 0);
   });
 
   await openPage(admin, 'Dashboard');
+  await yearRow(admin).waitFor();
+  check('Dashboard: the year follows the waves, before the activity feed',
+    await inOrder(admin, [admin.getByRole('heading', { name: 'Aktive Wellen' }), yearRow(admin), admin.getByText('Live Aktivitäten')]));
   await expandYear(admin, 'dashboard', async row => check('Dashboard: wave cards of 2026', (await row.innerText()).includes('Wellen 2026')));
 
   await openPage(admin, 'Zeiterfassung');
+  await yearRow(admin).waitFor();
+  check('Zeiterfassung: the year sits between 1 December 2026 and 31 December 2025',
+    await inOrder(admin, [admin.getByText('Dienstag, 1. Dezember 2026', { exact: true }), yearRow(admin), admin.getByText('Mittwoch, 31. Dezember 2025', { exact: true })]));
   await expandYear(admin, 'zeiterfassung', async row => {
     const text = await row.innerText();
     check('Zeiterfassung: the year opens in the usual view', text.includes('Tages') || text.includes('Robin'));
@@ -198,7 +269,12 @@ try {
   await shot(admin, 'archiv-3-undo');
   await undo.click();
   await admin.getByText('Archiv 2026 ist rückgängig gemacht').waitFor();
-  await admin.getByText('Rückgängig gemachte Abschlüsse (1)').waitFor();
+  const restoredToggle = admin.getByRole('button', { name: 'Rückgängig gemachte Abschlüsse (1)' });
+  await restoredToggle.waitFor();
+  check('undone archives are folded away', await restoredToggle.getAttribute('aria-expanded') === 'false');
+  await restoredToggle.click();
+  check('undone archive listed after unfolding', await restoredToggle.getAttribute('aria-expanded') === 'true'
+    && (await admin.locator('#archive-restored-list').innerText()).includes('Rückgängig am'));
   await openPage(admin, 'Vorverkauf');
   await admin.getByText('Platzierung').first().waitFor();
   check('after undo the year row is gone', await admin.locator('section[data-archive-year]').count() === 0);

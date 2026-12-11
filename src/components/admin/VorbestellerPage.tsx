@@ -14,8 +14,8 @@ import { getAllProducts, type Product } from '../../data/productsData';
 import { API_BASE_URL } from '../../config/database';
 import { productMatchesSearch } from '../../utils/productArticle';
 import { createWelleCopy } from '../../utils/welleCopy';
-import { ArchiveYearList, ArchiveYearSection } from './ArchiveYearSection';
-import { fetchArchived, useDataArchives } from '../../services/dataArchiveService';
+import { ArchiveYearSection } from './ArchiveYearSection';
+import { fetchArchived, splitByArchives, useDataArchives, type DataArchive } from '../../services/dataArchiveService';
 
 // Presentation only: calculations and submitted catalog prices keep full precision.
 const priceInputFormat = new Intl.NumberFormat('en-US', {
@@ -1435,6 +1435,19 @@ export const VorbestellerPage: React.FC<VorbestellerPageProps> = ({
   const activeWellen = wellenList.filter(w => w.status === 'active');
   const upcomingWellen = wellenList.filter(w => w.status === 'upcoming');
   const pastWellen = wellenList.filter(w => w.status === 'past');
+  const renderArchiveRow = (archive: DataArchive) => (
+    <ArchiveYearSection<Welle[]>
+      key={`${archive.id}-${archiveReloadKey}`}
+      archive={archive}
+      summary={archive.summary?.wellen != null ? `${archive.summary.wellen} Wellen` : undefined}
+      load={() => loadArchivedWaves(archive.id)}
+      onLoaded={waves => setArchivedWaves(prev => ({ ...prev, [archive.id]: waves }))}
+    >
+      {waves => waves.length === 0
+        ? <p className={styles.archiveEmpty}>Keine Wellen in diesem Archiv.</p>
+        : <div className={styles.wellenGrid}>{waves.map(renderPastWelleCard)}</div>}
+    </ArchiveYearSection>
+  );
 
   return (
     <div className={styles.vorbestellerPage}>
@@ -1614,33 +1627,21 @@ export const VorbestellerPage: React.FC<VorbestellerPageProps> = ({
         </div>
       )}
 
-      {/* Past Wellen */}
-      {pastWellen.length > 0 && (
+      {/* Past Wellen. Jahresabschluss: each closed year sits between the waves
+          where it belongs in time (by end date), loaded per year on demand. */}
+      {(pastWellen.length > 0 || archives.length > 0) && (
         <div className={styles.wellenSection}>
           <h2 className={styles.sectionTitle}>Vergangene Wellen</h2>
-          <div className={styles.wellenGrid}>
-            {pastWellen.map(renderPastWelleCard)}
+          <div className={styles.pastTimeline}>
+            {splitByArchives(pastWellen, welle => welle.endDate, archives).map(segment => segment.kind === 'archive'
+              ? renderArchiveRow(segment.archive)
+              : (
+                <div key={`waves-${segment.items[0].id}`} className={styles.wellenGrid}>
+                  {segment.items.map(renderPastWelleCard)}
+                </div>
+              ))}
           </div>
         </div>
-      )}
-
-      {/* Jahresabschluss: closed years, loaded per year on demand */}
-      {archives.length > 0 && (
-        <ArchiveYearList>
-          {archives.map(archive => (
-            <ArchiveYearSection<Welle[]>
-              key={`${archive.id}-${archiveReloadKey}`}
-              archive={archive}
-              summary={archive.summary?.wellen != null ? `${archive.summary.wellen} Wellen` : undefined}
-              load={() => loadArchivedWaves(archive.id)}
-              onLoaded={waves => setArchivedWaves(prev => ({ ...prev, [archive.id]: waves }))}
-            >
-              {waves => waves.length === 0
-                ? <p className={styles.archiveEmpty}>Keine Wellen in diesem Archiv.</p>
-                : <div className={styles.wellenGrid}>{waves.map(renderPastWelleCard)}</div>}
-            </ArchiveYearSection>
-          ))}
-        </ArchiveYearList>
       )}
 
       {/* Welle Detail Modal */}

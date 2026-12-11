@@ -6,7 +6,7 @@ import { produktersatzService, type ProduktErsatzEntry } from '../../services/pr
 import { gebietsleiterService } from '../../services/gebietsleiterService';
 import styles from './VorverkaufPage.module.css';
 import { ArchiveYearList, ArchiveYearSection } from './ArchiveYearSection';
-import { useDataArchives, type DataArchive } from '../../services/dataArchiveService';
+import { splitByArchives, useDataArchives, type DataArchive } from '../../services/dataArchiveService';
 
 interface GL {
   id: string;
@@ -210,6 +210,18 @@ export const ProduktErsatzPage: React.FC<ProduktErsatzPageProps> = ({ archive, i
     return () => window.removeEventListener('produktersatz:export', handleExport);
   }, [handleExport, canExport, archive]);
 
+  // Jahresabschluss: each closed year sits in the list where it belongs in time.
+  const segments = splitByArchives(entries, e => e.createdAt, archive ? [] : archives);
+  const renderArchiveRow = (a: DataArchive) => (
+    <ArchiveYearSection<ProduktErsatzEntry[]>
+      key={a.id}
+      archive={a}
+      load={() => produktersatzService.getAllEntries(undefined, undefined, a.id)}
+    >
+      {data => <ProduktErsatzPage archive={a} initialEntries={data} />}
+    </ArchiveYearSection>
+  );
+
   return (
     <div className={`${styles.page} ${archive ? styles.pageArchived : ''}`}>
       {/* Header with filters */}
@@ -308,7 +320,7 @@ export const ProduktErsatzPage: React.FC<ProduktErsatzPageProps> = ({ archive, i
           </div>
         ) : (
           <div className={styles.list}>
-            {entries.map(entry => (
+            {segments.map(segment => segment.kind === 'archive' ? renderArchiveRow(segment.archive) : segment.items.map(entry => (
               <div 
                 key={entry.id} 
                 className={`${styles.entryCard} ${expandedEntryId === entry.id ? styles.entryCardExpanded : ''}`}
@@ -400,22 +412,14 @@ export const ProduktErsatzPage: React.FC<ProduktErsatzPageProps> = ({ archive, i
                   </div>
                 )}
               </div>
-            ))}
+            )))}
           </div>
         )}
       </div>
 
-      {!archive && archives.length > 0 && (
+      {!archive && !isLoading && entries.length === 0 && archives.length > 0 && (
         <ArchiveYearList>
-          {archives.map(a => (
-            <ArchiveYearSection<ProduktErsatzEntry[]>
-              key={a.id}
-              archive={a}
-              load={() => produktersatzService.getAllEntries(undefined, undefined, a.id)}
-            >
-              {data => <ProduktErsatzPage archive={a} initialEntries={data} />}
-            </ArchiveYearSection>
-          ))}
+          {segments.map(segment => segment.kind === 'archive' && renderArchiveRow(segment.archive))}
         </ArchiveYearList>
       )}
     </div>

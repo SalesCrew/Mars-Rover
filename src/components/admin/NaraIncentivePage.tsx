@@ -8,7 +8,7 @@ import { naraIncentiveService, type NaraIncentiveSubmission, type NaraIncentiveI
 import { gebietsleiterService } from '../../services/gebietsleiterService';
 import styles from './NaraIncentivePage.module.css';
 import { ArchiveYearList, ArchiveYearSection } from './ArchiveYearSection';
-import { useDataArchives, type DataArchive } from '../../services/dataArchiveService';
+import { splitByArchives, useDataArchives, type DataArchive } from '../../services/dataArchiveService';
 
 interface GL {
   id: string;
@@ -271,6 +271,19 @@ export const NaraIncentivePage: React.FC<NaraIncentivePageProps> = ({ archive, i
 
   const selectedGL = availableGLs.find(gl => gl.id === selectedGLId);
 
+  // Jahresabschluss: each closed year sits in the list where it belongs in time.
+  const segments = splitByArchives(filteredEntries, entry => entry.date, archive ? [] : archives);
+  const renderArchiveRow = (a: DataArchive) => (
+    <ArchiveYearSection<NaraIncentiveSubmission[]>
+      key={a.id}
+      archive={a}
+      summary={a.summary?.nara_incentive_submissions != null ? `${a.summary.nara_incentive_submissions} Einträge` : undefined}
+      load={() => naraIncentiveService.getAllSubmissions(undefined, a.id)}
+    >
+      {data => <NaraIncentivePage archive={a} initialSubmissions={data} />}
+    </ArchiveYearSection>
+  );
+
   return (
     <div className={`${styles.page} ${archive ? styles.pageArchived : ''}`}>
       <div className={styles.header}>
@@ -361,7 +374,7 @@ export const NaraIncentivePage: React.FC<NaraIncentivePageProps> = ({ archive, i
           </div>
         ) : (
           <div className={styles.list}>
-            {filteredEntries.map(entry => (
+            {segments.map(segment => segment.kind === 'archive' ? renderArchiveRow(segment.archive) : segment.items.map(entry => (
               <div
                 key={entry.key}
                 className={`${styles.entryCard} ${expandedKey === entry.key ? styles.entryCardExpanded : ''}`}
@@ -427,23 +440,14 @@ export const NaraIncentivePage: React.FC<NaraIncentivePageProps> = ({ archive, i
                   </div>
                 )}
               </div>
-            ))}
+            )))}
           </div>
         )}
       </div>
 
-      {!archive && archives.length > 0 && (
+      {!archive && !isLoading && filteredEntries.length === 0 && archives.length > 0 && (
         <ArchiveYearList>
-          {archives.map(a => (
-            <ArchiveYearSection<NaraIncentiveSubmission[]>
-              key={a.id}
-              archive={a}
-              summary={a.summary?.nara_incentive_submissions != null ? `${a.summary.nara_incentive_submissions} Einträge` : undefined}
-              load={() => naraIncentiveService.getAllSubmissions(undefined, a.id)}
-            >
-              {data => <NaraIncentivePage archive={a} initialSubmissions={data} />}
-            </ArchiveYearSection>
-          ))}
+          {segments.map(segment => segment.kind === 'archive' && renderArchiveRow(segment.archive))}
         </ArchiveYearList>
       )}
 

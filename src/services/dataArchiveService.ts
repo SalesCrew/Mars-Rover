@@ -124,3 +124,6 @@ export const formatArchiveDate = (date: string) => {
 
 export const formatArchivePeriod = (archive: Pick<DataArchive, 'period_start' | 'period_end'>) =>
   `${formatArchiveDate(archive.period_start)} – ${formatArchiveDate(archive.period_end)}`;
+
+
+export { archiveDayOf, splitByArchives, type ArchiveTimelineSegment } from '../utils/archiveTimeline';

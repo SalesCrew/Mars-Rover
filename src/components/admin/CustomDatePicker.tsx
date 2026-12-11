@@ -7,14 +7,31 @@ interface CustomDatePickerProps {
   value: string;
   onChange: (value: string) => void;
   placeholder?: string;
+  /** Earliest selectable day (YYYY-MM-DD). Optional; without it every day is selectable. */
+  min?: string;
+  /** Latest selectable day (YYYY-MM-DD). Optional. */
+  max?: string;
+  disabled?: boolean;
+  /** Accessible name when no visible label is linked. */
+  ariaLabel?: string;
 }
+
+const toKey = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const fromKey = (key: string) => new Date(`${key}T00:00:00`);
 
 export const CustomDatePicker: React.FC<CustomDatePickerProps> = ({ 
   value, 
   onChange, 
-  placeholder = 'Datum auswählen' 
+  placeholder = 'Datum auswählen',
+  min,
+  max,
+  disabled = false,
+  ariaLabel,
 }) => {
   const [isOpen, setIsOpen] = useState(false);
+  // Keyboard focus inside the grid (YYYY-MM-DD); null while using the mouse.
+  const [focusDate, setFocusDate] = useState<string | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
   const [currentMonth, setCurrentMonth] = useState(new Date());
   const [dropdownPosition, setDropdownPosition] = useState({ top: 0, left: 0, width: 0, openUp: false });
   const pickerRef = useRef<HTMLDivElement>(null);
@@ -63,12 +80,72 @@ export const CustomDatePicker: React.FC<CustomDatePickerProps> = ({
     }
   };
 
-  const handleToggle = () => {
-    if (!isOpen) {
-      updateDropdownPosition();
+  const isOutOfRange = (key: string) => Boolean((min && key < min) || (max && key > max));
+
+  const openPicker = (viaKeyboard: boolean) => {
+    if (disabled) return;
+    updateDropdownPosition();
+    // With limits, open on the chosen day's month so it is visible right away.
+    if ((min || max) && value) setCurrentMonth(fromKey(value));
+    if (viaKeyboard) {
+      const start = value && !isOutOfRange(value) ? value : (max && toKey(new Date()) > max ? max : min && toKey(new Date()) < min ? min : toKey(new Date()));
+      setCurrentMonth(fromKey(start));
+      setFocusDate(start);
+    } else {
+      setFocusDate(null);
     }
-    setIsOpen(!isOpen);
+    setIsOpen(true);
   };
+
+  const closePicker = (returnFocus: boolean) => {
+    setIsOpen(false);
+    setFocusDate(null);
+    if (returnFocus) inputRef.current?.focus();
+  };
+
+  const handleToggle = () => {
+    if (disabled) return;
+    if (!isOpen) {
+      openPicker(false);
+    } else {
+      closePicker(false);
+    }
+  };
+
+  const handleInputKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    if (disabled) return;
+    if (event.key === 'Enter' || event.key === ' ' || event.key === 'ArrowDown') {
+      event.preventDefault();
+      if (!isOpen) openPicker(true);
+    } else if (event.key === 'Escape' && isOpen) {
+      event.preventDefault();
+      closePicker(true);
+    }
+  };
+
+  const handleGridKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }[event.key as 'ArrowLeft'];
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      closePicker(true);
+      return;
+    }
+    if (!step) return;
+    event.preventDefault();
+    const base = focusDate ?? (value || toKey(new Date()));
+    const next = fromKey(base);
+    next.setDate(next.getDate() + step);
+    const key = toKey(next);
+    if (isOutOfRange(key)) return;
+    setCurrentMonth(new Date(next.getFullYear(), next.getMonth()));
+    setFocusDate(key);
+  };
+
+  useEffect(() => {
+    if (!isOpen || !focusDate) return;
+    const button = pickerRef.current?.querySelector<HTMLButtonElement>(`[data-date="${focusDate}"]`);
+    button?.focus();
+  }, [isOpen, focusDate, currentMonth]);
 
   const getDaysInMonth = (date: Date) => {
     const year = date.getFullYear();
@@ -110,9 +187,16 @@ export const CustomDatePicker: React.FC<CustomDatePickerProps> = ({
     const month = String(currentMonth.getMonth() + 1).padStart(2, '0');
     const dayStr = String(day).padStart(2, '0');
     const dateString = `${year}-${month}-${dayStr}`;
+    if (isOutOfRange(dateString)) return;
     onChange(dateString);
-    setIsOpen(false);
+    closePicker(focusDate !== null);
   };
+
+  const dayKey = (day: number) => toKey(new Date(currentMonth.getFullYear(), currentMonth.getMonth(), day));
+  const monthStartKey = toKey(new Date(currentMonth.getFullYear(), currentMonth.getMonth(), 1));
+  const monthEndKey = toKey(new Date(currentMonth.getFullYear(), currentMonth.getMonth() + 1, 0));
+  const prevDisabled = Boolean(min && monthStartKey <= min);
+  const nextDisabled = Boolean(max && monthEndKey >= max);
 
   const formatDisplayDate = (dateStr: string) => {
     if (!dateStr) return '';
@@ -146,14 +230,20 @@ export const CustomDatePicker: React.FC<CustomDatePickerProps> = ({
 
   return (
     <>
-      <div className={styles.datePickerWrapper}>
+      <div className={`${styles.datePickerWrapper} ${disabled ? styles.datePickerDisabled : ''}`}>
         <div className={styles.inputWrapper} ref={inputWrapperRef} onClick={handleToggle}>
           <input
+            ref={inputRef}
             type="text"
             readOnly
             value={value ? formatDisplayDate(value) : ''}
             placeholder={placeholder}
             className={styles.input}
+            onKeyDown={handleInputKeyDown}
+            disabled={disabled}
+            aria-label={ariaLabel}
+            aria-haspopup="dialog"
+            aria-expanded={isOpen}
           />
           <Calendar size={16} weight="regular" className={styles.calendarIcon} />
         </div>
@@ -162,6 +252,9 @@ export const CustomDatePicker: React.FC<CustomDatePickerProps> = ({
       {isOpen && ReactDOM.createPortal(
         <div 
           ref={pickerRef}
+          role="dialog"
+          aria-label={ariaLabel ? `${ariaLabel} – Kalender` : 'Kalender'}
+          onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); closePicker(true); } }}
           className={`${styles.calendarDropdown} ${dropdownPosition.openUp ? styles.calendarDropdownUp : ''}`}
           style={{
             position: 'fixed',
@@ -177,6 +270,8 @@ export const CustomDatePicker: React.FC<CustomDatePickerProps> = ({
               type="button"
               className={styles.navButton} 
               onClick={handlePrevMonth}
+              disabled={prevDisabled}
+              aria-label="Vorheriger Monat"
             >
               <CaretLeft size={14} weight="bold" />
             </button>
@@ -187,6 +282,8 @@ export const CustomDatePicker: React.FC<CustomDatePickerProps> = ({
               type="button"
               className={styles.navButton} 
               onClick={handleNextMonth}
+              disabled={nextDisabled}
+              aria-label="Nächster Monat"
             >
               <CaretRight size={14} weight="bold" />
             </button>
@@ -200,7 +297,7 @@ export const CustomDatePicker: React.FC<CustomDatePickerProps> = ({
             ))}
           </div>
 
-          <div className={styles.daysGrid}>
+          <div className={styles.daysGrid} onKeyDown={handleGridKeyDown}>
             {days.map((day, index) => (
               <div key={index}>
                 {day ? (
@@ -210,6 +307,11 @@ export const CustomDatePicker: React.FC<CustomDatePickerProps> = ({
                       isSelected(day) ? styles.dayButtonSelected : ''
                     } ${isToday(day) ? styles.dayButtonToday : ''}`}
                     onClick={() => handleDateSelect(day)}
+                    disabled={isOutOfRange(dayKey(day))}
+                    data-date={dayKey(day)}
+                    tabIndex={focusDate === null || focusDate === dayKey(day) ? 0 : -1}
+                    aria-pressed={isSelected(day)}
+                    aria-label={fromKey(dayKey(day)).toLocaleDateString('de-AT', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
                   >
                     {day}
                   </button>

@@ -3,7 +3,7 @@ import { Calendar, TrendUp, Storefront, User, Tag, Package, CaretDown, CaretUp }
 import styles from './VorverkaufAdminPage.module.css';
 import { vorverkaufService, type VorverkaufEntry } from '../../services/vorverkaufService';
 import { ArchiveYearList, ArchiveYearSection } from './ArchiveYearSection';
-import { useDataArchives, type DataArchive } from '../../services/dataArchiveService';
+import { splitByArchives, useDataArchives, type DataArchive } from '../../services/dataArchiveService';
 
 const withoutProdukttausch = (list: VorverkaufEntry[]) => list.filter(e => (e.reason as string) !== 'Produkttausch');
 
@@ -75,6 +75,18 @@ export const VorverkaufAdminPage: React.FC<VorverkaufAdminPageProps> = ({ archiv
     );
   }
 
+  // Jahresabschluss: each closed year sits in the list where it belongs in time.
+  const segments = splitByArchives(entries, e => e.createdAt, archive ? [] : archives);
+  const renderArchiveRow = (a: DataArchive) => (
+    <ArchiveYearSection<VorverkaufEntry[]>
+      key={a.id}
+      archive={a}
+      load={() => vorverkaufService.getAllEntries(undefined, undefined, a.id)}
+    >
+      {data => <VorverkaufAdminPage archive={a} initialEntries={data} />}
+    </ArchiveYearSection>
+  );
+
   return (
     <div className={`${styles.vorverkaufPage} ${archive ? styles.vorverkaufPageArchived : ''}`}>
       {/* Empty State */}
@@ -122,7 +134,7 @@ export const VorverkaufAdminPage: React.FC<VorverkaufAdminPageProps> = ({ archiv
 
           {/* Entries List */}
           <div className={styles.submissionsList}>
-            {entries.map(entry => (
+            {segments.map(segment => segment.kind === 'archive' ? renderArchiveRow(segment.archive) : segment.items.map(entry => (
               <div 
                 key={entry.id} 
                 className={`${styles.submissionCard} ${expandedEntryId === entry.id ? styles.submissionCardExpanded : ''}`}
@@ -196,22 +208,14 @@ export const VorverkaufAdminPage: React.FC<VorverkaufAdminPageProps> = ({ archiv
                   </div>
                 )}
               </div>
-            ))}
+            )))}
           </div>
         </div>
       )}
 
-      {!archive && archives.length > 0 && (
+      {!archive && entries.length === 0 && archives.length > 0 && (
         <ArchiveYearList>
-          {archives.map(a => (
-            <ArchiveYearSection<VorverkaufEntry[]>
-              key={a.id}
-              archive={a}
-              load={() => vorverkaufService.getAllEntries(undefined, undefined, a.id)}
-            >
-              {data => <VorverkaufAdminPage archive={a} initialEntries={data} />}
-            </ArchiveYearSection>
-          ))}
+          {segments.map(segment => segment.kind === 'archive' && renderArchiveRow(segment.archive))}
         </ArchiveYearList>
       )}
     </div>

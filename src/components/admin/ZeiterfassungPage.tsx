@@ -7,7 +7,7 @@ import XLSX from 'xlsx-js-style';
 import fragebogenService from '../../services/fragebogenService';
 import styles from './ZeiterfassungPage.module.css';
 import { ArchiveYearList, ArchiveYearSection } from './ArchiveYearSection';
-import { useDataArchives, type DataArchive } from '../../services/dataArchiveService';
+import { splitByArchives, useDataArchives, type DataArchive } from '../../services/dataArchiveService';
 import MagicBento from './MagicBento';
 import StichprobeModal from './StichprobeModal';
 import type { StichprobeSegment } from './StichprobeModal';
@@ -324,37 +324,41 @@ export const ZeiterfassungPage: React.FC<ZeiterfassungPageProps> = (props) => {
   const archives = useDataArchives();
   const { canExport } = useAdminAccess();
   if (props.archive) return <ZeiterfassungPageView {...props} />;
+  const renderArchiveRow = (a: DataArchive) => (
+    <ArchiveYearSection<ZeiterfassungRawData>
+      key={a.id}
+      archive={a}
+      summary={a.summary?.fb_day_tracking != null ? `${a.summary.fb_day_tracking} Arbeitstage` : undefined}
+      load={() => loadZeiterfassungRaw({ archive: a.id })}
+    >
+      {data => (
+        <>
+          {canExport('zeiterfassung') && (
+            <div className={styles.archiveToolbar}>
+              <button
+                type="button"
+                className={styles.archiveExportButton}
+                onClick={() => window.dispatchEvent(new CustomEvent('zeiterfassung:export', { detail: { archiveId: a.id } }))}
+              >
+                Export {a.label}
+              </button>
+            </div>
+          )}
+          <ZeiterfassungPageView viewMode={props.viewMode} archive={a} initialData={data} />
+        </>
+      )}
+    </ArchiveYearSection>
+  );
+  // Date view: the year rows sit between the days. GL view (sorted by name):
+  // the year rows follow the list.
+  const inline = props.viewMode === 'date';
   return (
     <>
-      <ZeiterfassungPageView {...props} archives={archives} />
-      {archives.length > 0 && (
+      <ZeiterfassungPageView {...props} archives={archives} renderArchiveRow={inline ? renderArchiveRow : undefined} />
+      {!inline && archives.length > 0 && (
         <div className={styles.container}>
           <ArchiveYearList>
-            {archives.map(a => (
-              <ArchiveYearSection<ZeiterfassungRawData>
-                key={a.id}
-                archive={a}
-                summary={a.summary?.fb_day_tracking != null ? `${a.summary.fb_day_tracking} Arbeitstage` : undefined}
-                load={() => loadZeiterfassungRaw({ archive: a.id })}
-              >
-                {data => (
-                  <>
-                    {canExport('zeiterfassung') && (
-                      <div className={styles.archiveToolbar}>
-                        <button
-                          type="button"
-                          className={styles.archiveExportButton}
-                          onClick={() => window.dispatchEvent(new CustomEvent('zeiterfassung:export', { detail: { archiveId: a.id } }))}
-                        >
-                          Export {a.label}
-                        </button>
-                      </div>
-                    )}
-                    <ZeiterfassungPageView viewMode={props.viewMode} archive={a} initialData={data} />
-                  </>
-                )}
-              </ArchiveYearSection>
-            ))}
+            {splitByArchives([], () => null, archives).map(segment => segment.kind === 'archive' && renderArchiveRow(segment.archive))}
           </ArchiveYearList>
         </div>
       )}
@@ -363,7 +367,11 @@ export const ZeiterfassungPage: React.FC<ZeiterfassungPageProps> = (props) => {
 };
 
 const NO_ARCHIVES: DataArchive[] = [];
-const ZeiterfassungPageView: React.FC<ZeiterfassungPageProps & { archives?: DataArchive[] }> = ({ viewMode, archive, initialData, archives = NO_ARCHIVES }) => {
+const ZeiterfassungPageView: React.FC<ZeiterfassungPageProps & {
+  archives?: DataArchive[];
+  /** Date view: renders a closed year's row between the days (Jahresabschluss). */
+  renderArchiveRow?: (archive: DataArchive) => React.ReactNode;
+}> = ({ viewMode, archive, initialData, archives = NO_ARCHIVES, renderArchiveRow }) => {
   const { canWrite, canExport } = useAdminAccess();
   const [entries, setEntries] = useState<ZeiterfassungEntry[]>([]);
   const [zusatzEntries, setZusatzEntries] = useState<ZusatzZeiterfassungEntry[]>([]);
@@ -2363,9 +2371,18 @@ const ZeiterfassungPageView: React.FC<ZeiterfassungPageProps & { archives?: Data
 
   if (entries.length === 0) {
     return (
-      <div className={styles.emptyContainer}>
-        <p>Keine Zeiterfassungen gefunden.</p>
-      </div>
+      <>
+        <div className={styles.emptyContainer}>
+          <p>Keine Zeiterfassungen gefunden.</p>
+        </div>
+        {renderArchiveRow && archives.length > 0 && (
+          <div className={styles.container}>
+            <ArchiveYearList>
+              {splitByArchives([], () => null, archives).map(segment => segment.kind === 'archive' && renderArchiveRow(segment.archive))}
+            </ArchiveYearList>
+          </div>
+        )}
+      </>
     );
   }
 
@@ -3098,10 +3115,14 @@ const ZeiterfassungPageView: React.FC<ZeiterfassungPageProps & { archives?: Data
     );
   }
 
-  // Date View Mode (default)
+  // Date View Mode (default). Jahresabschluss: each closed year sits between
+  // the days where it belongs in time (newer days above, older days below).
+  const dateSegments = splitByArchives(dayGroups, group => group.date, renderArchiveRow ? archives : NO_ARCHIVES);
   return (
     <div className={styles.container}>
-      {dayGroups.map(dayGroup => (
+      {dateSegments.map(segment => segment.kind === 'archive' ? (
+        <div key={`archive-${segment.archive.id}`} className={styles.archiveSlot}>{renderArchiveRow?.(segment.archive)}</div>
+      ) : segment.items.map(dayGroup => (
         <div key={dayGroup.date} className={styles.dayGroup}>
           <div className={styles.dateHeader}>
             {formatDate(dayGroup.date)}
@@ -3564,7 +3585,7 @@ const ZeiterfassungPageView: React.FC<ZeiterfassungPageProps & { archives?: Data
             );
           })}
         </div>
-      ))}
+      )))}
       {confirmDeleteTime && ReactDOM.createPortal(
         <div className={styles.deleteConfirmOverlay} onClick={() => setConfirmDeleteTime(null)}>
           <div className={styles.deleteConfirmModal} onClick={(e) => e.stopPropagation()}>

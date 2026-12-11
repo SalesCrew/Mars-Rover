@@ -1587,3 +1587,10 @@
   cursor: progress;
   opacity: 0.7;
 }
+
+/* Vergangene Wellen with closed years between the waves (Jahresabschluss) */
+.pastTimeline {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
