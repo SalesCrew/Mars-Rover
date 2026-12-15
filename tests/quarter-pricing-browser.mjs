@@ -12,7 +12,10 @@ const h=await createQuarterPricingHarness({seedCatalog:false}),origin='http://12
 const config=`${output}/vite.config.mjs`;
 await writeFile(config,`export default ${JSON.stringify({root,envDir:false,define:{'import.meta.env.VITE_API_URL':JSON.stringify(h.origin+'/api')},server:{host:'127.0.0.1',port:5193,strictPort:true}})};`);
 const vite=spawn(process.execPath,[`${root}node_modules/vite/bin/vite.js`,'--config',config],{cwd:root,stdio:'pipe'});
-let log='',browser,page;vite.stdout.on('data',c=>log+=c);vite.stderr.on('data',c=>log+=c);
+let log='',browser,page;
+// Calendar days are named like „Dienstag, 1. Dezember 2026“.
+const calendarDay=n=>page.getByRole('dialog',{name:/Kalender$/}).getByRole('button',{name:new RegExp(', '+n+'\\. ')});
+vite.stdout.on('data',c=>log+=c);vite.stderr.on('data',c=>log+=c);
 const errors=[],blocked=[],checks=[];
 try{
  for(let i=0;i<100;i++){try{if((await fetch(origin+'/tests/quarter-pricing-preview.html')).ok)break;}catch{}if(i===99)throw new Error(log);await new Promise(r=>setTimeout(r,100));}
@@ -38,8 +41,8 @@ try{
  for(const type of ['Display','Kartonware','Einzelprodukte']) await page.getByText(type,{exact:true}).click();
  await page.getByRole('button',{name:'Weiter',exact:true}).click();
  await page.getByPlaceholder('z.B. KW 48-49 oder Q4 2024').fill('Synthetic Catalog Wave');
- await page.getByPlaceholder('Start-Datum auswählen').click();await page.getByRole('button',{name:'1',exact:true}).click();
- await page.getByPlaceholder('End-Datum auswählen').click();const lastDay=new Date(new Date().getFullYear(),new Date().getMonth()+1,0).getDate();await page.getByRole('button',{name:String(lastDay),exact:true}).click();
+ await page.getByPlaceholder('Start-Datum auswählen').click();await calendarDay(1).click();
+ await page.getByPlaceholder('End-Datum auswählen').click();const lastDay=new Date(new Date().getFullYear(),new Date().getMonth()+1,0).getDate();await calendarDay(lastDay).click();
  await page.getByPlaceholder('z.B. 80').fill('80');
  await page.getByRole('button',{name:'Märkte auswählen',exact:true}).click();
  await page.locator('button[class*="marketItem"]').first().click();
@@ -53,8 +56,8 @@ try{
    await page.locator('input[type="number"]:not([readonly]):not([disabled])').fill(target);
    await page.getByRole('button',{name:'Weiter',exact:true}).click();
  }
- await page.getByPlaceholder('Startdatum',{exact:true}).click();await page.getByRole('button',{name:'1',exact:true}).click();
- await page.getByPlaceholder('Enddatum',{exact:true}).click();await page.getByRole('button',{name:String(lastDay),exact:true}).click();
+ await page.getByPlaceholder('Startdatum',{exact:true}).click();await calendarDay(1).click();
+ await page.getByPlaceholder('Enddatum',{exact:true}).click();await calendarDay(lastDay).click();
  await page.getByRole('button',{name:'KWs aus Zeitspanne übernehmen',exact:true}).click();
  const [saved]=await Promise.all([page.waitForResponse(r=>r.url()===h.origin+'/api/wellen'&&r.request().method()==='POST'),page.getByRole('button',{name:'Welle erstellen',exact:true}).click()]);assert.equal(saved.status(),201);
  const created=(await h.db.query("select * from wellen where name='Synthetic Catalog Wave'")).rows[0];assert.equal(created.goal_type,'percentage');assert.equal(created.catalog_pricing_required,true);

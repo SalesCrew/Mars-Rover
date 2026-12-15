@@ -10,6 +10,7 @@ import { WelleMarketSelectorModal } from './WelleMarketSelectorModal';
 import { QuarterCatalogModal } from './QuarterCatalogModal';
 import { quarterCatalogService, legacyCatalogEntry, type CatalogEntry, type CatalogItemType } from '../../services/quarterCatalogService';
 import { wellenService, copyCatalogMeta, type WaveCatalogMeta, type Welle } from '../../services/wellenService';
+import { describeCatalogSave } from '../../utils/waveCatalogMeta';
 import { getAllProducts, type Product } from '../../data/productsData';
 import { API_BASE_URL } from '../../config/database';
 import { productMatchesSearch } from '../../utils/productArticle';
@@ -307,6 +308,16 @@ export const VorbestellerPage: React.FC<VorbestellerPageProps> = ({
   const closeCatalogSelection = useCallback(() => setCatalogSelection(null), []);
   const closeCatalogManager = useCallback(() => setCatalogManager(false), []);
   const [quarterEntries, setQuarterEntries] = useState<CatalogEntry[]>([]);
+  // Articles picked from another quarter's list for an existing position of an older wave.
+  const [pickedEntries, setPickedEntries] = useState<CatalogEntry[]>([]);
+  const findEntry = (key: string | null | undefined, type: CatalogItemType) =>
+    quarterEntries.find(e => e.catalog_key === key && e.item_type === type) || pickedEntries.find(e => e.catalog_key === key && e.item_type === type);
+  const savedPositions = (type: CatalogItemType) => (type === 'display' ? editingWelle?.displays : type === 'kartonware' ? editingWelle?.kartonwareItems : editingWelle?.einzelproduktItems) || [];
+  const isSavedPosition = (type: CatalogItemType, id?: string) => !!id && savedPositions(type).some(item => item.id === id);
+  const waveStartQuarter = () => {
+    const match = /^(\d{4})-(\d{2})/.exec(editingWelle?.startDate || '');
+    return match ? { year: Number(match[1]), quarter: Math.ceil(Number(match[2]) / 3) } : null;
+  };
   const reloadCatalog = () => quarterCatalogService.list().then(r => setQuarterEntries(r.items));
   useEffect(() => { if (canWrite) void reloadCatalog().catch(() => setQuarterEntries([])); }, [canWrite]);
   const selectCatalogItem = (entry: CatalogEntry, selection = catalogSelection) => {
@@ -315,17 +326,24 @@ export const VorbestellerPage: React.FC<VorbestellerPageProps> = ({
       catalogOrderPrice: Number(entry.price_per_order), itemValue: String(Number(entry.price_per_order) / (entry.item_type === 'einzelprodukt' ? entry.units_per_ve : 1)) };
     const build = (items: DisplayItem[]): DisplayItem[] => {
       const previous = items.find(item => item.id === selection.id);
-      const item = { ...previous, id: previous?.id || crypto.randomUUID(), name: previous && (previous.catalogKey === entry.catalog_key || (!previous.catalogKey && previous.artikelNr?.trim() === entry.artikel_nr)) ? previous.name : entry.name, targetNumber: previous?.targetNumber || '', picture: previous?.picture || null,
+      // The label (with its date) stays when the row keeps its article, or when a legacy row
+      // without any article number gets its first one. Picking another article uses its name.
+      const keepsLabel = !!previous?.name.trim() && (previous.catalogKey === entry.catalog_key
+        || (!previous.catalogKey && (!previous.artikelNr?.trim() || previous.artikelNr.trim() === entry.artikel_nr)));
+      const item = { ...previous, id: previous?.id || crypto.randomUUID(), name: keepsLabel ? previous!.name : entry.name, targetNumber: previous?.targetNumber || '', picture: previous?.picture || null,
         ...meta, ve: String(entry.units_per_ve) };
       return previous ? items.map(old => old.id === previous.id ? item : old) : [...items, item];
     };
     if (entry.item_type === 'display') setDisplays(build);
     else if (entry.item_type === 'kartonware') setKartonwareItems(build);
     else setEinzelprodukte(build);
+    if (!quarterEntries.some(e => e.catalog_key === entry.catalog_key && e.item_type === entry.item_type)) {
+      setPickedEntries(prev => [...prev.filter(e => e.catalog_key !== entry.catalog_key || e.item_type !== entry.item_type), entry]);
+    }
     setCatalogSelection(null);
   };
   const descriptionHint = (item: DisplayItem, type: CatalogItemType) => {
-    const entry = quarterEntries.find(e => e.catalog_key === item.catalogKey && e.item_type === type);
+    const entry = findEntry(item.catalogKey, type);
     return <div className={styles.fieldHint}>
       {item.catalogKey && !item.name.trim() && <p role="alert">Bitte eine Artikelbeschreibung angeben. Die Position wird nicht automatisch entfernt.</p>}
       {item.catalogKey ? <>
@@ -337,15 +355,17 @@ export const VorbestellerPage: React.FC<VorbestellerPageProps> = ({
   };
   const editorPrice = (item: DisplayItem, type: CatalogItemType) => {
     if (!item.catalogKey) return item.itemValue || '';
-    const entry = quarterEntries.find(e => e.catalog_key === item.catalogKey && e.item_type === type);
-    return entry ? String(Number(entry.price_per_order) / (type === 'einzelprodukt' ? entry.units_per_ve : 1)) : '';
+    const entry = findEntry(item.catalogKey, type);
+    if (entry) return String(Number(entry.price_per_order) / (type === 'einzelprodukt' ? entry.units_per_ve : 1));
+    return item.catalogOrderPrice != null && (type !== 'einzelprodukt' || item.catalogVeSize)
+      ? String(Number(item.catalogOrderPrice) / (type === 'einzelprodukt' ? Number(item.catalogVeSize) : 1)) : '';
   };
   const priceHint = (item: DisplayItem & { ve?: string | number | null }, type: CatalogItemType) => {
     const entry = legacyCatalogEntry(item, type, quarterEntries);
     const otherType = quarterEntries.find(e => e.artikel_nr === item.artikelNr?.trim() && e.item_type !== type)?.item_type;
     const typeNames = { display: 'Display', kartonware: 'Kartonware', einzelprodukt: 'Einzelprodukt' };
     return <div className={styles.fieldHint}>
-      <p>Preise kommen aus der freigegebenen Quartalsliste. Bestehende Buchungspreise werden beim Speichern nicht geändert.</p>
+      <p>Preise kommen aus der freigegebenen Quartalsliste. Bekommt eine Position mit Buchungen erstmals eine Artikelnummer, erhalten ihre Buchungen ohne Preis beim Speichern den Preis aus der Liste ihres Buchungsquartals. Bereits eingetragene Preise bleiben unverändert.</p>
       {entry ? <button type="button" className={styles.addItemButton} onClick={() => selectCatalogItem(entry, { type, id: item.id })}>Quartalspreis für Art.-Nr. {entry.artikel_nr} zuordnen</button>
         : !item.catalogKey && item.artikelNr ? <p>{otherType
           ? `Art.-Nr. ${item.artikelNr} ist im Quartalskatalog als ${typeNames[otherType]} geführt, in dieser Welle als ${typeNames[type]}. Bitte die Artikelzuordnung prüfen.`
@@ -763,9 +783,20 @@ export const VorbestellerPage: React.FC<VorbestellerPageProps> = ({
       }
     }
 
+    // Positions of the saved wave that get an article number for the first time. Their
+    // bookings are priced from their booking quarter on save, so the admin confirms it.
+    const newlyLinked = (type: CatalogItemType, items: Array<WaveCatalogMeta & { id: string; name: string }>) => items
+      .filter(item => item.catalogKey && savedPositions(type).some(saved => saved.id === item.id && !saved.catalogKey))
+      .map(item => `• ${item.name} (Art.-Nr. ${item.artikelNr})`);
+    const firstLinks = editingWelle ? [...newlyLinked('display', displays), ...newlyLinked('kartonware', kartonwareItems), ...newlyLinked('einzelprodukt', einzelprodukte)] : [];
+    if (firstLinks.length && !window.confirm(`Diese Positionen bekommen erstmals eine Artikelnummer:\n${firstLinks.join('\n')}\n\n`
+      + 'Ihre bisherigen Buchungen ohne Preis bekommen beim Speichern den Preis aus der Quartalsliste ihres Buchungsquartals. '
+      + 'Bereits eingetragene Preise, Mengen und Buchungsdaten bleiben unverändert. Jede Preisänderung wird protokolliert.\n\nJetzt speichern?')) return;
+
     savingRef.current = true;
     setIsSaving(true);
     let wasCreated = false;
+    let saveSummary = '';
     
     try {
       // Upload wave image if a new file was selected
@@ -937,7 +968,8 @@ export const VorbestellerPage: React.FC<VorbestellerPageProps> = ({
 
       if (editingWelle) {
         // Update existing welle
-        await wellenService.updateWelle(editingWelle.id, welleData);
+        const result = await wellenService.updateWelle(editingWelle.id, welleData);
+        saveSummary = describeCatalogSave(result.catalog);
 
       } else {
         // Create new welle
@@ -947,6 +979,7 @@ export const VorbestellerPage: React.FC<VorbestellerPageProps> = ({
 
       // Close after a confirmed save so a failed list refresh cannot resubmit it.
       handleClose();
+      if (saveSummary) alert(`Welle gespeichert.\n\n${saveSummary}`);
       const fetchedWellen = await wellenService.getAllWellen();
       setWellenList(fetchedWellen);
     } catch (error) {
@@ -1455,7 +1488,8 @@ export const VorbestellerPage: React.FC<VorbestellerPageProps> = ({
         <button type="button" className={styles.addItemButton} onClick={() => setCatalogManager(true)}>Quartalspreise und historische Bewertung</button>
       </AdminWrite>
       {catalogManager && <QuarterCatalogModal onClose={closeCatalogManager} onChanged={() => { void reloadCatalog(); }} />}
-      {catalogSelection && <QuarterCatalogModal type={catalogSelection.type} onSelect={selectCatalogItem} onClose={closeCatalogSelection} />}
+      {catalogSelection && <QuarterCatalogModal type={catalogSelection.type} onSelect={selectCatalogItem} onClose={closeCatalogSelection}
+        existingPosition={isSavedPosition(catalogSelection.type, catalogSelection.id) ? waveStartQuarter() || undefined : null} />}
 
       {/* Active Wellen */}
       {activeWellen.length > 0 && (

@@ -17,6 +17,8 @@ const api=(path,body,role='admin',method=body===undefined?'GET':'POST')=>fetch(h
 const snapshot=async(wave)=>(await h.db.query('SELECT * FROM wellen_submissions WHERE welle_id=$1 ORDER BY id',[wave])).rows;
 const go=(q='')=>page.goto(origin+'/tests/quarter-pricing-preview.html'+q);
 const fieldNames=['Display','Kartonware','Produkt'];
+// Calendar days are named like „Dienstag, 1. Dezember 2026“.
+const calendarDay=n=>page.getByRole('dialog',{name:/Kalender$/}).getByRole('button',{name:new RegExp(', '+n+'\\. ')});
 try{
  for(let i=0;i<100;i++){try{if((await fetch(origin+'/tests/quarter-pricing-preview.html')).ok)break;}catch{}if(i===99)throw Error(log);await new Promise(r=>setTimeout(r,100));}
  browser=await chromium.launch({headless:true});const context=await browser.newContext({viewport:{width:1360,height:1000},timezoneId:'Europe/Vienna'});
@@ -27,8 +29,8 @@ try{
  await page.getByRole('button',{name:'Weiter',exact:true}).click();
  await page.getByPlaceholder('z.B. KW 48-49 oder Q4 2024').fill('Synthetic ISP Quarter Notes');
  const lastDay=new Date(new Date().getFullYear(),new Date().getMonth()+1,0).getDate();
- await page.getByPlaceholder('Start-Datum auswählen').click();await page.getByRole('button',{name:'1',exact:true}).click();
- await page.getByPlaceholder('End-Datum auswählen').click();await page.getByRole('button',{name:String(lastDay),exact:true}).click();
+ await page.getByPlaceholder('Start-Datum auswählen').click();await calendarDay(1).click();
+ await page.getByPlaceholder('End-Datum auswählen').click();await calendarDay(lastDay).click();
  await page.getByPlaceholder('z.B. 80').fill('80');await page.getByRole('button',{name:'Märkte auswählen',exact:true}).click();await page.locator('button[class*=marketItem]').first().click();await page.getByRole('button',{name:'1 Markt bestätigen',exact:true}).click();await page.getByRole('button',{name:'Weiter',exact:true}).click();
  for(let i=0;i<3;i++){
   await page.getByRole('button',{name:/hinzufügen/}).first().click();
@@ -38,7 +40,7 @@ try{
   if(i===0){await page.getByRole('button',{name:'Katalogartikel auswählen',exact:true}).click();const picker=page.getByRole('dialog').filter({has:page.getByRole('heading',{name:/aus Katalog auswählen/})});await picker.getByRole('button',{name:/^900001 ·/}).click();assert.equal(await label.inputValue(),labels[i]);await page.screenshot({path:output+'/admin-description.png',fullPage:true,animations:'disabled'});}
   await page.getByRole('button',{name:'Weiter',exact:true}).click();
  }
- await page.getByPlaceholder('Startdatum',{exact:true}).click();await page.getByRole('button',{name:'1',exact:true}).click();await page.getByPlaceholder('Enddatum',{exact:true}).click();await page.getByRole('button',{name:String(lastDay),exact:true}).click();await page.getByRole('button',{name:'KWs aus Zeitspanne übernehmen',exact:true}).click();
+ await page.getByPlaceholder('Startdatum',{exact:true}).click();await calendarDay(1).click();await page.getByPlaceholder('Enddatum',{exact:true}).click();await calendarDay(lastDay).click();await page.getByRole('button',{name:'KWs aus Zeitspanne übernehmen',exact:true}).click();
  const createdResponse=page.waitForResponse(r=>r.url()===h.origin+'/api/wellen'&&r.request().method()==='POST');await page.getByRole('button',{name:'Welle erstellen',exact:true}).click();assert.equal((await createdResponse).status(),201);
  const created=(await h.db.query("SELECT * FROM wellen WHERE name='Synthetic ISP Quarter Notes'")).rows[0];assert.ok(created?.id);
  const getWave=async()=>{const r=await api('/wellen/'+created.id);assert.equal(r.status,200);return r.json();};

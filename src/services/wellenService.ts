@@ -1,4 +1,4 @@
-import type { WaveCatalogMeta } from '../utils/waveCatalogMeta';
+import type { CatalogSaveResult, WaveCatalogMeta } from '../utils/waveCatalogMeta';
 export { copyCatalogMeta, type WaveCatalogMeta } from '../utils/waveCatalogMeta';
 import { API_BASE_URL } from '../config/database';
 import { ApiError, fetchJsonWithErrorCode } from '../utils/apiErrors';
@@ -341,7 +341,7 @@ class WellenService {
   /**
    * Update an existing welle
    */
-  async updateWelle(id: string, welle: CreateWelleDTO): Promise<{ message: string }> {
+  async updateWelle(id: string, welle: CreateWelleDTO): Promise<{ message: string; catalog?: CatalogSaveResult }> {
     try {
       const response = await fetch(`${this.baseUrl}/${id}`, {
         method: 'PUT',

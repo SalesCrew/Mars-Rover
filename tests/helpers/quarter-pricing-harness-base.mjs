@@ -38,6 +38,9 @@ export async function createQuarterPricingHarnessBase(options = {}) {
     create table wellen_submissions(id uuid primary key default gen_random_uuid(),welle_id uuid references wellen(id),
       gebietsleiter_id uuid,market_id text,item_type text,item_id uuid,quantity int,value_per_unit numeric);
     create table wellen_photos(id uuid primary key default gen_random_uuid(),welle_id uuid references wellen(id),photo_url text);
+    -- Jahresabschluss (year archive): no year is closed in these fixtures.
+    create table data_archives(id uuid primary key default gen_random_uuid(),label text,period_start date,period_end date,
+      summary jsonb,created_at timestamptz default now(),created_by uuid,restored_at timestamptz,restored_by uuid);
   `);
   for (const [table,order] of [['wellen_displays','display_order'],['wellen_kartonware','kartonware_order'],['wellen_einzelprodukte','einzelprodukt_order']]) {
     await db.exec(`create table ${table}(id uuid primary key default gen_random_uuid(),welle_id uuid references wellen(id),
@@ -129,7 +132,7 @@ export async function createQuarterPricingHarnessBase(options = {}) {
   rest.post('/rest/v1/rpc/:fn',async(req,res)=>{
     try {
       const fn=req.params.fn;
-      if(!['import_quarter_prices','reconcile_wave_quarter_prices','correct_welle_submission_prices',...(options.allowedRpcs || [])].includes(fn))throw new Error('Unexpected fixture RPC');
+      if(!['import_quarter_prices','reconcile_wave_quarter_prices','correct_welle_submission_prices','price_linked_wave_bookings',...(options.allowedRpcs || [])].includes(fn))throw new Error('Unexpected fixture RPC');
       const keys=Object.keys(req.body),args=keys.map(k=>typeof req.body[k]==='object'&&req.body[k]!==null?JSON.stringify(req.body[k]):req.body[k]);
       const data=(await db.query(`select public.${ident(fn)}(${keys.map((k,i)=>`${ident(k)}=>$${i+1}`).join(',')}) as result`,args)).rows[0].result;
       res.json(data);

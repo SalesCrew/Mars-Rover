@@ -3,11 +3,16 @@ import { createPortal } from 'react-dom';
 import { quarterCatalogService, type CatalogEntry, type CatalogItemType, type QuarterReconciliation } from '../../services/quarterCatalogService';
 import styles from './QuarterCatalogModal.module.css';
 
-interface Props { type?: CatalogItemType; onSelect?: (entry: CatalogEntry) => void; onClose: () => void; onChanged?: () => void; }
-export function QuarterCatalogModal({ type, onSelect, onClose, onChanged }: Props) {
+// existingPosition: picking an article for a position that already exists in a saved
+// wave. Its quarter list can be chosen (default: the wave's start quarter), so positions
+// of older waves can be linked to the article that was valid when they were booked.
+interface Props { type?: CatalogItemType; onSelect?: (entry: CatalogEntry) => void; onClose: () => void; onChanged?: () => void;
+  existingPosition?: { year: number; quarter: number } | null; }
+export function QuarterCatalogModal({ type, onSelect, onClose, onChanged, existingPosition }: Props) {
   const current = new Intl.DateTimeFormat('en-CA',{ timeZone:'Europe/Vienna',year:'numeric',month:'numeric' }).formatToParts(new Date());
-  const [year,setYear]=useState(Number(current.find(p=>p.type==='year')!.value));
-  const [quarter,setQuarter]=useState(Math.ceil(Number(current.find(p=>p.type==='month')!.value)/3));
+  const [year,setYear]=useState(existingPosition?.year ?? Number(current.find(p=>p.type==='year')!.value));
+  const [quarter,setQuarter]=useState(existingPosition?.quarter ?? Math.ceil(Number(current.find(p=>p.type==='month')!.value)/3));
+  const quarterLocked=!!type&&!existingPosition;
   const [entries,setEntries]=useState<CatalogEntry[]>([]),[search,setSearch]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false),[message,setMessage]=useState('');
   const [upload,setUpload]=useState<{filename:string;sha256:string;rows:CatalogEntry[];warnings:string[]}|null>(null);
   const [preview,setPreview]=useState<QuarterReconciliation|null>(null);
@@ -47,9 +52,10 @@ export function QuarterCatalogModal({ type, onSelect, onClose, onChanged }: Prop
     <header><h2 id="quarter-catalog-title">{type?`${label} aus Katalog auswählen`:label}</h2><button type="button" onClick={onClose} disabled={busy} aria-label="Quartalskatalog schließen">✕</button></header>
     <div className={styles.content}>
       <p>Artikelnummer und Preis stammen aus der freigegebenen Quartalsliste. Der Preis der Bestellung richtet sich nach dem Quartal der GL-Eingabe.</p>
+      {existingPosition&&<p>Für bestehende Positionen kannst du die Quartalsliste wählen, z.&nbsp;B. das Quartal der Welle. Bisherige Buchungen ohne Preis bekommen beim Speichern den Preis aus der Liste ihres Buchungsquartals.</p>}
       <div className={styles.controls}>
-        <label>Jahr<input type="number" min="2000" max="2100" value={year} disabled={!!type||busy} onChange={e=>setYear(Number(e.target.value))}/></label>
-        <label>Quartal<select value={quarter} disabled={!!type||busy} onChange={e=>setQuarter(Number(e.target.value))}>{[1,2,3,4].map(q=><option key={q} value={q}>Q{q}</option>)}</select></label>
+        <label>Jahr<input type="number" min="2000" max="2100" value={year} disabled={quarterLocked||busy} onChange={e=>setYear(Number(e.target.value))}/></label>
+        <label>Quartal<select value={quarter} disabled={quarterLocked||busy} onChange={e=>setQuarter(Number(e.target.value))}>{[1,2,3,4].map(q=><option key={q} value={q}>Q{q}</option>)}</select></label>
         <label className={styles.search}>Artikel suchen<input ref={input} type="search" placeholder="Artikelnummer oder Name" value={search} onChange={e=>setSearch(e.target.value)}/></label>
       </div>
       {error&&<p role="alert" className={styles.error}>{error}</p>}{message&&<p role="status">{message}</p>}

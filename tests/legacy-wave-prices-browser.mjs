@@ -15,6 +15,12 @@ const { chromium } = createRequire(import.meta.url)(
 const root = fileURLToPath(new URL('../', import.meta.url));
 const output = root + 'outputs/legacy-wave-prices-e2e';
 await mkdir(output, { recursive: true });
+// Sales days must be in the current calendar week, or GLs no longer see the wave.
+const currentKw = (() => {
+  const now = new Date(new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Vienna' }).format(new Date()) + 'T12:00:00Z');
+  now.setUTCDate(now.getUTCDate() + 4 - (now.getUTCDay() || 7));
+  return String(Math.ceil(((now - Date.UTC(now.getUTCFullYear(), 0, 1)) / 864e5 + 1) / 7));
+})();
 const wave = testId(971),
   single = testId(972),
   missing = testId(973),
@@ -85,8 +91,8 @@ const h = await createQuarterPricingHarness({
         [wave, 'test-market-' + i]
       );
     await db.query(
-      "INSERT INTO wellen_kw_days(welle_id,kw,days,kw_order) VALUES($1,'48',ARRAY['MO','DI','MI','DO','FR'],0)",
-      [wave]
+      "INSERT INTO wellen_kw_days(welle_id,kw,days,kw_order) VALUES($1,$2,ARRAY['MO','DI','MI','DO','FR'],0)",
+      [wave, currentKw]
     );
     await db.query(
       "UPDATE markets SET name='Synthetic Ordering Market' WHERE id='test-market-1'"
@@ -129,6 +135,20 @@ const api = (path, body, role = 'admin', method = 'GET') =>
 const readWave = async () => (await api('/wellen/' + wave)).json();
 const bookings = async () =>
   (await h.db.query('SELECT * FROM wellen_submissions ORDER BY id')).rows;
+const definitions = async () =>
+  Promise.all(
+    ['wellen_displays', 'wellen_kartonware', 'wellen_einzelprodukte'].map(
+      async (table) =>
+        // Saving renumbers the display order; everything else must stay.
+        (await h.db.query(`SELECT * FROM ${table} ORDER BY id`)).rows.map(
+          ({ display_order, kartonware_order, einzelprodukt_order, ...row }) => row
+        )
+    )
+  );
+const auditRows = async () =>
+  (await h.db.query('SELECT * FROM wave_quarter_price_audit ORDER BY created_at'))
+    .rows;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const origin = 'http://127.0.0.1:5196',
   config = output + '/vite.config.mjs';
 await writeFile(
@@ -158,25 +178,34 @@ const checks = [],
   errors = [],
   blocked = [];
 try {
-  const before = await h.snapshot(),
-    oldBookings = await bookings();
-  for (const [id, key] of [
-    [single, 'food:display:900001'],
-    [single, 'food:einzelprodukt:UNKNOWN'],
-    [wrongVe, 'food:einzelprodukt:900003'],
+  const oldBookings = await bookings(),
+    oldDefinitions = await definitions();
+  for (const [id, key, reason] of [
+    [single, 'food:display:900001', /weder im aktuellen Quartal/],
+    [single, 'food:einzelprodukt:UNKNOWN', /weder im aktuellen Quartal/],
+    [wrongVe, 'food:einzelprodukt:900003', /VE 12, der Katalogartikel VE 6/],
   ]) {
     const body = await readWave();
     body.einzelproduktItems = body.einzelproduktItems.map((i) =>
       i.id === id ? { ...i, catalogKey: key, ve: 6, artikelNr: '900003' } : i
     );
     const response = await api('/wellen/' + wave, body, 'admin', 'PUT');
-    assert.equal(response.status, 422, await response.text());
+    const text = await response.text();
+    assert.equal(response.status, 200, text);
+    const { catalog } = JSON.parse(text);
+    assert.deepEqual(catalog.linked, []);
+    assert.equal(catalog.pricing, null);
+    assert.deepEqual(catalog.skipped.map((s) => s.id), [id]);
+    assert.match(catalog.skipped[0].reason, reason);
     assert.deepEqual(
-      await h.snapshot(),
-      before,
-      'rejected replacement must cause no writes'
+      await definitions(),
+      oldDefinitions,
+      'a refused link must keep every position definition'
     );
+    assert.deepEqual(await bookings(), oldBookings);
+    assert.deepEqual(await auditRows(), []);
   }
+  const before = await h.snapshot();
   const body = await readWave();
   body.einzelproduktItems[0].catalogKey = 'food:einzelprodukt:900003';
   for (const role of ['gl', 'none'])
@@ -185,7 +214,7 @@ try {
       role === 'none' ? 401 : 403
     );
   checks.push(
-    'real API rejects wrong article/type, missing source, incompatible VE and non-admin writes before any mutation'
+    'real API keeps booked rows with a wrong article type, missing source or incompatible VE unchanged and names them with the reason; non-admin writes are refused'
   );
   for (let i = 0; i < 100; i++) {
     try {
@@ -216,10 +245,26 @@ try {
   page = await context.newPage();
   page.setDefaultTimeout(12000);
   page.on('pageerror', (e) => errors.push(e.message));
+  const dialogs = [];
   page.on('dialog', (d) => {
+    dialogs.push({ type: d.type(), message: d.message() });
+    if (
+      d.type() === 'confirm' &&
+      d.message().startsWith('Diese Positionen bekommen erstmals eine Artikelnummer')
+    )
+      return d.accept();
+    if (d.type() === 'alert' && d.message().startsWith('Welle gespeichert.'))
+      return d.accept();
     errors.push(d.message());
     return d.dismiss();
   });
+  const summary = async () => {
+    for (let i = 0; i < 100 && !dialogs.some((d) => d.type === 'alert'); i++)
+      await sleep(50);
+    const alert = dialogs.find((d) => d.type === 'alert');
+    assert.ok(alert, 'save summary must be shown');
+    return alert.message;
+  };
   const openEditor = async () => {
     await page.goto(
       origin + '/tests/quarter-pricing-preview.html?edit=' + wave
@@ -337,6 +382,18 @@ try {
       .click(),
   ]);
   assert.equal(save.status(), 200, await save.text());
+  const confirmText = dialogs.find((d) => d.type === 'confirm')?.message || '';
+  assert.ok(confirmText.includes('• Synthetic dated action 01.10. (Art.-Nr. 900003)'), confirmText);
+  assert.ok(confirmText.includes('• Synthetic different catalog type (Art.-Nr. 900098)'), confirmText);
+  const saved = await save.json();
+  assert.deepEqual(saved.catalog.linked.map((l) => l.id).sort(), [single, testId(975)].sort());
+  assert.deepEqual(saved.catalog.pricing, { priced: 2, kept: 0, unresolved: [] });
+  assert.ok(
+    (await summary()).includes(
+      '2 bisherige Buchungen haben jetzt den Preis aus der Quartalsliste ihres Buchungsquartals.'
+    )
+  );
+  dialogs.length = 0;
   const stored = (
     await h.db.query('SELECT * FROM wellen_einzelprodukte WHERE id=$1', [
       single,
@@ -347,11 +404,39 @@ try {
   assert.equal(stored.name, 'Synthetic dated action 01.10.');
   assert.equal(stored.ve, 6);
   assert.equal(Number(stored.catalog_order_price), 18);
+  // The two linked positions' bookings get the quarterly price of their booking
+  // quarter; quantity, market, GL and date stay. Every other booking is unchanged.
+  const linkedBookings = await bookings();
+  const singleSource = (
+    await h.db.query(
+      "SELECT id FROM quarter_price_catalog WHERE catalog_key='food:einzelprodukt:900003'"
+    )
+  ).rows[0].id;
+  for (const [id, source, price, unitPrice, article] of [
+    [single, singleSource, 3, 18, '900003'],
+    [testId(975), null, 36, 36, '900098'],
+  ]) {
+    const before = oldBookings.find((b) => b.item_id === id);
+    const after = linkedBookings.find((b) => b.id === before.id);
+    assert.equal(Number(after.value_per_unit), price);
+    assert.equal(Number(after.order_unit_price), unitPrice);
+    assert.equal(Number(after.order_quantity), 1);
+    assert.equal(after.order_unit, 'VE');
+    assert.equal(after.artikel_nr, article);
+    if (source) assert.equal(after.price_source_id, source);
+    else assert.ok(after.price_source_id);
+    for (const field of ['quantity', 'market_id', 'gebietsleiter_id', 'created_at', 'welle_id', 'item_id'])
+      assert.deepEqual(after[field], before[field], field);
+  }
   assert.deepEqual(
-    await bookings(),
-    oldBookings,
-    'link must preserve every historical booking field'
+    linkedBookings.filter((b) => ![single, testId(975)].includes(b.item_id)),
+    oldBookings.filter((b) => ![single, testId(975)].includes(b.item_id)),
+    'link must not touch bookings of other positions'
   );
+  const audit = await auditRows();
+  assert.equal(audit.length, 1);
+  assert.equal(audit[0].changes.length, 2);
+  assert.ok(audit[0].changes.every((c) => c.oldPrice === null && c.matchMethod === 'Artikelzuordnung in der Welle'));
   const unchanged = (
     await h.db.query(
       'SELECT id,item_value,catalog_key FROM wellen_einzelprodukte WHERE id=ANY($1) ORDER BY id',
@@ -364,7 +449,7 @@ try {
   await openEditor();
   assert.equal(await price.inputValue(), '3.00');
   checks.push(
-    'actual admin browser links a booked legacy article by exact SKU and VE, retains its original dated name/ID and shows the sourced price after reload; unresolved rows stay blank'
+    'actual admin browser confirms and links two booked legacy articles by exact SKU and VE, retains their dated names/IDs, prices their unpriced bookings from the booking quarter with one audit row, shows the summary, and shows the sourced price after reload; unresolved rows stay blank'
   );
   const tamper = await readWave();
   tamper.einzelproduktItems[0].itemValue = 0.01;
@@ -382,7 +467,7 @@ try {
     ).rows[0].item_value,
     null
   );
-  assert.deepEqual(await bookings(), oldBookings);
+  assert.deepEqual(await bookings(), linkedBookings);
   await page.goto(
     origin + '/tests/quarter-pricing-preview.html?mode=gl&wave=' + wave
   );
@@ -429,7 +514,7 @@ try {
   assert.equal(compatible.price_source_id, alias.id);
   assert.deepEqual(
     (await bookings()).filter((b) => oldBookings.some((o) => o.id === b.id)),
-    oldBookings
+    linkedBookings
   );
   checks.push(
     'GL browser still orders whole VEs without euro UI; server freezes authoritative current-quarter price while all historical booking fields stay unchanged'
@@ -468,14 +553,14 @@ try {
       .getColumn('H')
       .values.slice(2)
       .reduce((sum, v) => sum + Number(v || 0), 0),
-    72
+    126
   );
   assert.deepEqual(
     await bookings(),
-    [...oldBookings, ...fresh].sort((a, b) => a.id.localeCompare(b.id))
+    [...linkedBookings, ...fresh].sort((a, b) => a.id.localeCompare(b.id))
   );
   checks.push(
-    'real XLSX export retains EUR 72 including the one-unit catalog alias; missing historical prices are not silently revalued'
+    'real XLSX export shows EUR 126: the two new orders (72) plus the two old bookings priced by the link (18 + 36); rows without a link stay unpriced'
   );
   const beforeOther = await bookings(),
     otherBody = await (await api('/wellen/' + otherWave)).json();
@@ -483,10 +568,9 @@ try {
   otherBody.kartonwareItems[0].catalogKey = 'food:kartonware:900002';
   otherBody.displays[0].itemValue = 0.01;
   otherBody.kartonwareItems[0].itemValue = 0.01;
-  assert.equal(
-    (await api('/wellen/' + otherWave, otherBody, 'admin', 'PUT')).status,
-    200
-  );
+  const otherSave = await api('/wellen/' + otherWave, otherBody, 'admin', 'PUT');
+  assert.equal(otherSave.status, 200);
+  assert.deepEqual((await otherSave.json()).catalog.pricing, { priced: 0, kept: 2, unresolved: [] });
   for (const [table, id, key, orderPrice] of [
     ['wellen_displays', otherDisplay, 'food:display:900001', 120],
     ['wellen_kartonware', otherCarton, 'food:kartonware:900002', 24],
@@ -524,14 +608,15 @@ try {
   ]);
   const ambiguousBody = await (await api('/wellen/' + otherWave)).json();
   ambiguousBody.einzelproduktItems[0].catalogKey = 'food:einzelprodukt:900003';
-  const beforeAmbiguity = await h.snapshot();
-  assert.equal(
-    (await api('/wellen/' + otherWave, ambiguousBody, 'admin', 'PUT')).status,
-    422
-  );
-  assert.deepEqual(await h.snapshot(), beforeAmbiguity);
+  const beforeAmbiguity = { definitions: await definitions(), bookings: await bookings(), audit: await auditRows() };
+  const ambiguousSave = await api('/wellen/' + otherWave, ambiguousBody, 'admin', 'PUT');
+  assert.equal(ambiguousSave.status, 200);
+  const ambiguousResult = (await ambiguousSave.json()).catalog;
+  assert.deepEqual(ambiguousResult.skipped.map((s) => s.id), [ambiguous]);
+  assert.match(ambiguousResult.skipped[0].reason, /900003 steht im Quartalskatalog in mehreren Bereichen/);
+  assert.deepEqual({ definitions: await definitions(), bookings: await bookings(), audit: await auditRows() }, beforeAmbiguity);
   checks.push(
-    'display/carton linking preserves nonzero legacy prices and all booked values; duplicate article numbers across departments remain blocked without writes'
+    'display/carton linking preserves nonzero legacy prices and all booked values; a booked row whose article number is in two departments stays unlinked and is named, without any write'
   );
   const precisionRows = [
     {
@@ -604,7 +689,7 @@ try {
       paletteItems: [],
       schutteItems: [],
       assignedMarketIds: ['test-market-2'],
-      kwDays: [{ kw: '48', days: ['MO', 'DI', 'MI', 'DO', 'FR'] }],
+      kwDays: [{ kw: currentKw, days: ['MO', 'DI', 'MI', 'DO', 'FR'] }],
       fotoEnabled: false,
       fotoOnly: false,
       noLimitWelle: false,
@@ -767,6 +852,71 @@ try {
   );
   checks.push(
     'whole-VE bookings and real Excel export retain EUR 60.78 rather than multiplying rounded per-piece display values'
+  );
+  // An old wave: its display has no article number and one booking from February.
+  // The admin picks the article from the wave's own quarter list in the real editor.
+  const q1Wave = testId(990), q1Display = testId(991), q1Booking = testId(992);
+  await h.db.query(
+    "INSERT INTO wellen(id,name,start_date,end_date,status,types,goal_type,goal_percentage) VALUES($1,'Synthetic Q1 Display Wave','2026-02-02','2026-03-27','past',ARRAY['display'],'percentage',100)",
+    [q1Wave]
+  );
+  await h.db.query(
+    "INSERT INTO wellen_displays(id,welle_id,name,target_number,display_order) VALUES($1,$2,'KW6 Synthetic Testdisplay',5,0)",
+    [q1Display, q1Wave]
+  );
+  await h.db.query("INSERT INTO wellen_markets(welle_id,market_id) VALUES($1,'test-market-3')", [q1Wave]);
+  await h.db.query(
+    "INSERT INTO wellen_kw_days(welle_id,kw,days,kw_order) VALUES($1,'06',ARRAY['MO','DI'],0)",
+    [q1Wave]
+  );
+  await h.db.query(
+    "INSERT INTO wellen_submissions(id,welle_id,item_type,item_id,quantity,gebietsleiter_id,market_id,created_at) VALUES($1,$2,'display',$3,2,$4,'test-market-3','2026-02-10T09:00:00Z')",
+    [q1Booking, q1Wave, q1Display, actor]
+  );
+  await h.db.query('SELECT import_quarter_prices($1,$2,$3,$4,$5,$6)', [
+    2026, 1, 'synthetic-q1.xlsx', 'f'.repeat(64),
+    JSON.stringify([{ department: 'food', item_type: 'display', artikel_nr: '900020', name: 'Synthetic Q1 Display', units_per_ve: 1, price_per_order: 250, source_cell: 'Synthetic!E20:H20' }]),
+    actor,
+  ]);
+  const q1Before = (await h.db.query('SELECT * FROM wellen_submissions WHERE id=$1', [q1Booking])).rows[0];
+  const otherBeforeQ1 = (await bookings()).filter((b) => b.id !== q1Booking);
+  await page.goto(origin + '/tests/quarter-pricing-preview.html?edit=' + q1Wave);
+  await page.getByRole('button', { name: 'Weiter', exact: true }).click();
+  await page.getByText('Art.-Nr. noch nicht zugeordnet').first().waitFor();
+  await page.getByRole('button', { name: 'Katalogartikel auswählen', exact: true }).first().click();
+  const picker = page.getByRole('dialog', { name: 'Display aus Katalog auswählen' });
+  const q1Entry = picker.getByRole('button', { name: /900020 · Synthetic Q1 Display/ });
+  await q1Entry.waitFor();
+  assert.equal(await picker.getByRole('spinbutton', { name: 'Jahr' }).inputValue(), '2026');
+  assert.equal(await picker.getByRole('spinbutton', { name: 'Jahr' }).isDisabled(), false);
+  assert.equal(await picker.getByRole('combobox').inputValue(), '1');
+  assert.equal(await picker.getByRole('combobox').isDisabled(), false);
+  assert.ok((await picker.innerText()).includes('Für bestehende Positionen kannst du die Quartalsliste wählen'));
+  await page.screenshot({ path: output + '/old-wave-quarter-picker.png', fullPage: false, animations: 'disabled' });
+  await q1Entry.click();
+  assert.equal(await page.getByLabel('Beschreibung / Datum Display 1').inputValue(), 'KW6 Synthetic Testdisplay');
+  assert.ok((await page.locator('body').innerText()).includes('Art.-Nr. 900020 · €250.00 / Display'));
+  await page.screenshot({ path: output + '/old-wave-linked-row.png', fullPage: true, animations: 'disabled' });
+  for (let i = 0; i < 4 && !(await page.getByRole('button', { name: 'Welle aktualisieren', exact: true }).count()); i++)
+    await page.getByRole('button', { name: 'Weiter', exact: true }).click();
+  const [q1Save] = await Promise.all([
+    page.waitForResponse((r) => r.url() === h.origin + '/api/wellen/' + q1Wave && r.request().method() === 'PUT'),
+    page.getByRole('button', { name: 'Welle aktualisieren', exact: true }).click(),
+  ]);
+  assert.equal(q1Save.status(), 200, await q1Save.text());
+  assert.ok(dialogs.find((d) => d.type === 'confirm')?.message.includes('• KW6 Synthetic Testdisplay (Art.-Nr. 900020)'));
+  assert.ok((await summary()).includes('1 bisherige Buchung hat jetzt den Preis aus der Quartalsliste ihres Buchungsquartals.'));
+  const q1Stored = (await h.db.query('SELECT * FROM wellen_displays WHERE id=$1', [q1Display])).rows[0];
+  assert.deepEqual([q1Stored.name, q1Stored.catalog_key, q1Stored.artikel_nr, q1Stored.item_value], ['KW6 Synthetic Testdisplay', 'food:display:900020', '900020', null]);
+  const q1After = (await h.db.query('SELECT * FROM wellen_submissions WHERE id=$1', [q1Booking])).rows[0];
+  assert.deepEqual(
+    [Number(q1After.value_per_unit), q1After.price_year, q1After.price_quarter, q1After.order_unit, Number(q1After.order_quantity), Number(q1After.order_unit_price), q1After.artikel_nr],
+    [250, 2026, 1, 'Display', 2, 250, '900020']
+  );
+  for (const field of ['quantity', 'market_id', 'gebietsleiter_id', 'created_at']) assert.deepEqual(q1After[field], q1Before[field], field);
+  assert.deepEqual((await bookings()).filter((b) => b.id !== q1Booking), otherBeforeQ1);
+  checks.push(
+    'actual admin browser opens the catalog picker of an old Q1 wave on Q1 2026 (selectable), keeps the dated row name, confirms the first link and prices the February booking at the Q1 price; no other booking changes'
   );
   assert.deepEqual(errors, []);
   assert.deepEqual(blocked, []);
