@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { ShoppingCart, Bell } from '@phosphor-icons/react';
 import { API_BASE_URL } from '../../config/database';
 import styles from './PreorderNotification.module.css';
+import { isKwSellDay } from '../../utils/waveKwSchedule';
 
 interface Welle {
   id: string;
@@ -17,32 +18,9 @@ interface PreorderNotificationProps {
   onOpenVorbesteller?: () => void;
 }
 
-const getCurrentDayAbbr = (): string => {
-  const days = ['SO', 'MO', 'DI', 'MI', 'DO', 'FR', 'SA'];
-  return days[new Date().getDay()];
-};
-
-const getCurrentKWNumber = (): number => {
-  const now = new Date();
-  const startOfYear = new Date(now.getFullYear(), 0, 1);
-  const days = Math.floor((now.getTime() - startOfYear.getTime()) / (24 * 60 * 60 * 1000));
-  return Math.ceil((days + startOfYear.getDay() + 1) / 7);
-};
-
-const extractKWNumber = (kwString: string): number => {
-  const match = kwString.match(/(\d+)/);
-  return match ? parseInt(match[1], 10) : -1;
-};
-
-const isWaveSellableToday = (welle: Welle): boolean => {
-  if (!welle.kwDays || welle.kwDays.length === 0) return false;
-  const currentDay = getCurrentDayAbbr();
-  const currentKWNum = getCurrentKWNumber();
-  return welle.kwDays.some(kwDay => {
-    const kwNum = extractKWNumber(kwDay.kw);
-    return kwNum === currentKWNum && kwDay.days.some(d => d.toUpperCase() === currentDay);
-  });
-};
+// Selling day today: KW + day in the wave's own year (KW days carry no year).
+const isWaveSellableToday = (welle: Welle): boolean =>
+  isKwSellDay(welle.kwDays, welle.startDate, welle.endDate);
 
 export const PreorderNotification: React.FC<PreorderNotificationProps> = ({
   trigger = 0,
